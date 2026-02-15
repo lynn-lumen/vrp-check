@@ -1,0 +1,17 @@
+[package]
+name = "vhrp"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevy = { version = "0.18", features = ["pan_camera"] }
+bevy_egui = "0.39.1"
+egui_plot = "0.34.0"
+egui_extras = { version = "0.33.3", features = ["image"] }
+bevy-inspector-egui = "0.36.0"
+bevy_pancam = { version = "0.20.0", features = ["bevy_egui_0_39"] }
+dark-light = "2.0.0"
+
+thiserror = "2.0.18"
+
+clap = { version = "4.5.58", features = ["derive"] }
