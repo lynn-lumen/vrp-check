@@ -6,6 +6,8 @@ use std::{
 
 use bevy::{platform::collections::HashSet, reflect::Reflect};
 
+use crate::parse::{Layout, Loc};
+
 #[derive(Debug, Clone, Default, Reflect)]
 pub struct Solution {
     pub objective: u64,
@@ -96,8 +98,10 @@ fn parse_objective(objective: Option<&str>) -> Result<u64, ParseSolutionError> {
 #[derive(Debug, Clone)]
 pub enum ParseSolutionError {
     MissingObjective,
+    MissingObjectiveValue,
     ParseObjective(ParseIntError),
 
+    MissingRouteId,
     ParseRouteId(ParseIntError),
     ParseRouteStop(ParseIntError),
 
@@ -153,4 +157,141 @@ impl Display for State {
             Self::Invalid => "invalid",
         })
     }
+}
+
+struct Solution2 {
+    source_layout: Layout,
+    content: SolutionContent,
+}
+impl Solution2 {
+    pub fn parse(source: String) -> Self {
+        let layout = Layout::new(source);
+        let mut lines = layout.lines();
+
+        let mut errors = vec![];
+        let objective = match objective(lines.next()) {
+            Ok(obj) => Some(obj),
+            Err(err) => {
+                errors.push(err);
+                None
+            }
+        };
+        let mut routes = vec![];
+        for line in lines {
+            match route(line) {
+                Ok(route) => routes.push(route),
+                Err(err) => errors.extend_from_slice(&err),
+            }
+        }
+
+        Solution2 {
+            source_layout: layout,
+            content: if errors.is_empty() {
+                SolutionContent::Parsed {
+                    objective: objective.unwrap(),
+                    routes,
+                }
+            } else {
+                SolutionContent::Unparsable { errors }
+            },
+        }
+    }
+}
+enum SolutionContent {
+    Parsed {
+        objective: Loc<u64>,
+        routes: Vec<Loc<Route2>>,
+    },
+    Unparsable {
+        errors: Vec<Loc<ParseSolutionError>>,
+    },
+}
+struct Route2 {
+    id: Loc<u32>,
+    indices: Vec<Loc<u32>>,
+}
+
+fn route(source: Loc<&str>) -> Result<Loc<Route2>, Vec<Loc<ParseSolutionError>>> {
+    let mut tokens = source.tokens();
+    let token = tokens.next().unwrap();
+    if *token != "ROUTE" {
+        return Err(vec![token.replace(ParseSolutionError::UnexpectedToken(
+            token.to_string(),
+            "ROUTE",
+        ))]);
+    }
+
+    let mut values: Vec<_> = tokens.map(|t| t.parse()).collect();
+    if values.is_empty() {
+        return Err(vec![Loc::new(
+            ParseSolutionError::MissingRouteId,
+            source.end(),
+        )]);
+    }
+    let id = values.remove(0);
+    let (indices, errors) = split_errors(values);
+    let mut errors: Vec<Loc<ParseSolutionError>> = errors
+        .into_iter()
+        .map(|err: Loc<ParseIntError>| err.map(ParseSolutionError::ParseRouteStop))
+        .collect();
+
+    if let Ok(id) = id
+        && errors.is_empty()
+    {
+        Ok(source.replace(Route2 { id, indices }))
+    } else {
+        if let Err(id_err) = id {
+            errors.insert(0, id_err.map(ParseSolutionError::ParseRouteId));
+        }
+        Err(errors)
+    }
+}
+fn objective(source: Option<Loc<&str>>) -> Result<Loc<u64>, Loc<ParseSolutionError>> {
+    if let Some(source) = source {
+        let mut tokens = source.tokens();
+        let Some(token) = tokens.next() else {
+            return Err(source.replace(ParseSolutionError::MissingObjective));
+        };
+        if *token != "OBJECTIVE" {
+            return Err(token.replace(ParseSolutionError::UnexpectedToken(
+                token.to_string(),
+                "OBJECTIVE",
+            )));
+        }
+
+        let objective: Loc<u64> = match tokens.next().map(|t| t.parse()) {
+            Some(Ok(objective)) => objective,
+            Some(Err(err)) => {
+                return Err(err.map(ParseSolutionError::ParseObjective));
+            }
+            None => {
+                return Err(Loc::new(
+                    ParseSolutionError::MissingObjectiveValue,
+                    source.end(),
+                ));
+            }
+        };
+        if let Some(token) = tokens.next() {
+            Err(token.replace(ParseSolutionError::UnexpectedToken(
+                token.to_string(),
+                "<no token>",
+            )))
+        } else {
+            Ok(objective)
+        }
+    } else {
+        Err(Loc::detached(ParseSolutionError::MissingObjective))
+    }
+}
+
+fn split_errors<T, E>(values: Vec<Result<T, E>>) -> (Vec<T>, Vec<E>) {
+    let mut vs = Vec::with_capacity(values.len());
+    let mut es = vec![];
+    for v in values {
+        match v {
+            Ok(v) => vs.push(v),
+            Err(e) => es.push(e),
+        }
+    }
+    (vs, es)
 }

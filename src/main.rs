@@ -1,6 +1,8 @@
 #![feature(slice_partition_dedup)]
 #![feature(trivial_bounds)]
 #![feature(iter_intersperse)]
+#![feature(substr_range)]
+#![feature(new_range_api)]
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -16,6 +18,7 @@ use crate::{
 mod app;
 mod child;
 mod cli;
+mod parse;
 mod solution;
 mod vrp;
 

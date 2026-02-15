@@ -136,7 +136,7 @@ fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Er
             match read_result {
                 Ok(0) => {
                     // No data read. The child process MAY but does not have to have exited.
-                    println!("0 bytes read");
+                    // println!("0 bytes read");
                 }
                 Ok(n) => {
                     // n bytes read
@@ -144,7 +144,7 @@ fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Er
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => {
                     // Reading would block. Ignore
-                    println!("child std out blocked");
+                    // println!("child std out blocked");
                 }
                 Err(err) => {
                     // A genuine error occured.
