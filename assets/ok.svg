@@ -13,9 +13,9 @@
    version="1.1"
    id="SVGRoot"
    sodipodi:docname="ok.svg"
-   inkscape:export-filename="D:\Coding\Rust\vhrp\assets\error.png"
-   inkscape:export-xdpi="192"
-   inkscape:export-ydpi="192"
+   inkscape:export-filename="D:\Coding\Rust\vhrp\vrp-check\assets\ok.png"
+   inkscape:export-xdpi="96"
+   inkscape:export-ydpi="96"
    inkscape:version="1.0.2 (e86c870879, 2021-01-15, custom)">
   <defs
      id="defs835" />
@@ -26,9 +26,9 @@
      borderopacity="1.0"
      inkscape:pageopacity="0.0"
      inkscape:pageshadow="2"
-     inkscape:zoom="2.8"
-     inkscape:cx="41.601143"
-     inkscape:cy="106.52752"
+     inkscape:zoom="3.959798"
+     inkscape:cx="80.65918"
+     inkscape:cy="116.64695"
      inkscape:document-units="px"
      inkscape:current-layer="layer1"
      inkscape:document-rotation="0"
@@ -59,20 +59,20 @@
      inkscape:groupmode="layer"
      id="layer1">
     <circle
-       style="fill:#0f5200;fill-opacity:0;stroke:none;stroke-width:16;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1;paint-order:stroke fill markers"
+       style="fill:none;fill-opacity:1;stroke:none;stroke-width:16;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:0.245968;paint-order:stroke fill markers"
        id="path841"
        cx="128"
        cy="128"
-       r="88" />
+       r="72" />
     <circle
-       style="fill:none;fill-opacity:1;stroke:#ffffff;stroke-width:16;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1;paint-order:stroke fill markers"
+       style="fill:none;fill-opacity:1;stroke:#ffffff;stroke-width:32;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1;paint-order:stroke fill markers"
        id="path835"
        cx="128"
        cy="128"
-       r="120" />
+       r="112" />
     <path
-       style="fill:none;stroke:#ffffff;stroke-width:16;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1;paint-order:stroke fill markers"
-       d="m 40,135 60,75 90,-145"
+       style="fill:none;stroke:#ffffff;stroke-width:32;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1;paint-order:stroke fill markers"
+       d="m 73,138 44,45 52,-93"
        id="path839"
        sodipodi:nodetypes="ccc" />
   </g>
