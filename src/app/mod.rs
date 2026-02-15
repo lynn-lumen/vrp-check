@@ -98,7 +98,7 @@ fn update_child_process(
         if let Ok((solution, check)) = solution {
             solutions.add(solution, check);
         } else {
-            eprintln!("Invalid solution");
+            eprintln!("Invalid solution: {solution:?}");
         }
     }
 }

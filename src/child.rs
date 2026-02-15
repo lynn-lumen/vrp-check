@@ -1,6 +1,6 @@
 use std::{
     fmt::Display,
-    io::{BufRead, BufReader, Error},
+    io::{Error, ErrorKind, Read},
     path::Path,
     process::{Command, ExitStatus, Stdio},
     sync::mpsc::{Receiver, channel},
@@ -75,6 +75,7 @@ impl ChildProcessWatcher {
                             pending.push(solution);
                         } else {
                             self.buffer.push_str(&out);
+                            self.buffer.push('\n');
                         }
                     }
                     ChildProcessEvent::Error(err) => eprintln!("Internal error: {err}"),
@@ -103,9 +104,7 @@ impl Display for ChildProcessStatus {
             Self::Waiting => f.write_str("Waiting for solution"),
             Self::Receiving => f.write_str("Receiving solution"),
             Self::NotConnected => f.write_str("No solver connected"),
-            Self::Completed(status) => {
-                f.write_str(&format!("Solver completed with exit code {status}"))
-            }
+            Self::Completed(status) => f.write_str(&format!("Solver exited with {status}")),
         }
     }
 }
@@ -124,22 +123,62 @@ fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Er
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()?;
-    let std_out = child.stdout.take().unwrap();
+    let mut std_out = child.stdout.take().unwrap();
     thread::spawn(move || {
-        let reader = BufReader::new(std_out);
-        for line in reader.lines() {
-            let send_status = match line {
-                Ok(line) => sender.send(ChildProcessEvent::StdOut(line)),
-                Err(err) => sender.send(ChildProcessEvent::Error(err)),
-            };
-            if send_status.is_err() {
+        let mut string_buffer = String::new();
+        let mut bytes_buffer = [0u8; 1024];
+        loop {
+            // A failing send indicates the app has exited.
+            let mut send_err = false;
+
+            // Read childs std_out
+            let read_result = std_out.read(&mut bytes_buffer);
+            match read_result {
+                Ok(0) => {
+                    // No data read. The child process MAY but does not have to have exited.
+                    println!("0 bytes read");
+                }
+                Ok(n) => {
+                    // n bytes read
+                    string_buffer.push_str(&String::from_utf8_lossy(&bytes_buffer[0..n]));
+                }
+                Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                    // Reading would block. Ignore
+                    println!("child std out blocked");
+                }
+                Err(err) => {
+                    // A genuine error occured.
+                    send_err |= sender.send(ChildProcessEvent::Error(err)).is_err();
+                }
+            }
+
+            // Check for lines and send them
+            while let Some(linebreak) = string_buffer.find('\n') {
+                send_err |= sender
+                    .send(ChildProcessEvent::StdOut(
+                        string_buffer[..linebreak].to_owned(),
+                    ))
+                    .is_err();
+                string_buffer = string_buffer[linebreak + 1..].to_owned();
+            }
+            if send_err {
                 // The app was closed. Close the child process and terminate.
                 child.kill().expect("Failed to kill the child process.");
                 break;
             }
-        }
-        if let Ok(Some(exit_status)) = child.try_wait() {
-            let _ = sender.send(ChildProcessEvent::Exit(exit_status));
+
+            // Check whether the child has exited
+            match child.try_wait() {
+                Ok(Some(exit_status)) => {
+                    if !string_buffer.is_empty() {
+                        let _ = sender.send(ChildProcessEvent::StdOut(string_buffer));
+                    }
+                    let _ = sender.send(ChildProcessEvent::Exit(exit_status));
+                    break;
+                }
+                Ok(None) => (),
+                Err(err) => panic!("{err}"),
+            }
         }
     });
     Ok(receiver)

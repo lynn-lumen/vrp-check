@@ -69,6 +69,20 @@ fn draw_egui(
                     ChildProcessStatus::Receiving | ChildProcessStatus::Waiting => {
                         ui.spinner();
                     }
+                    ChildProcessStatus::Completed(s) if s.success() => {
+                        ui.add(
+                            Image::new(egui::include_image!("../../assets/ok.png"))
+                                .tint(color_to_egui(theme.state_color(&State::Valid)))
+                                .max_size(egui::Vec2::new(20.0, 20.0)),
+                        );
+                    }
+                    ChildProcessStatus::Completed(s) if !s.success() => {
+                        ui.add(
+                            Image::new(egui::include_image!("../../assets/error.png"))
+                                .tint(color_to_egui(theme.state_color(&State::Invalid)))
+                                .max_size(egui::Vec2::new(20.0, 20.0)),
+                        );
+                    }
                     _ => (),
                 }
                 ui.label(status.to_string());
