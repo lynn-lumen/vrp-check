@@ -12,7 +12,7 @@ use crate::{
     app::Solutions,
     child::{ChildProcessStatus, ChildProcessWatcher},
     cli::{Cli, CommandAction, GuiCondition, SolverArgs},
-    solution::{ParseSolutionError, Solution, SolutionCheck},
+    solution::{ParseSolutionError, Solution, Solution2, SolutionCheck},
     vrp::Vrp,
 };
 
@@ -79,6 +79,6 @@ fn clear_cache(_best_objectives: bool) -> std::io::Result<()> {
     todo!()
 }
 
-fn print_new_solutions(_solutions: Vec<Result<(Solution, SolutionCheck), ParseSolutionError>>) {
+fn print_new_solutions(_solutions: Vec<Solution2>) {
     todo!()
 }

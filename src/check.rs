@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     parse::{Layout, Loc, Span},
-    solution::Route2,
+    solution::{Route2, State},
     vrp::{EdgeWeightType, NodeCoord, Vrp},
 };
 
@@ -153,6 +153,17 @@ impl SolutionDiagnostics {
                 &format!("Route `{route_id}` {} at the depot.", route.problems()),
                 route.spans().into_iter(),
             );
+        }
+    }
+
+    pub fn state(&self) -> State {
+        if self.objective.is_none()
+            && self.non_looping_routes.is_empty()
+            && self.unknown_nodes.is_empty()
+        {
+            State::Valid
+        } else {
+            State::Invalid
         }
     }
 }

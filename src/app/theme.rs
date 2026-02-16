@@ -69,6 +69,7 @@ impl Theme {
             State::Valid => self.colors().valid,
             State::Warned => self.colors().warning,
             State::Invalid => self.colors().error,
+            State::Unparsable => self.colors().error,
         }
     }
 }

@@ -140,6 +140,12 @@ pub enum State {
     Valid,
     Warned,
     Invalid,
+    Unparsable,
+}
+impl State {
+    pub fn is_ok(&self) -> bool {
+        matches!(self, State::Valid | State::Warned)
+    }
 }
 impl Display for State {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -147,13 +153,15 @@ impl Display for State {
             Self::Valid => "valid",
             Self::Warned => "valid with warnings",
             Self::Invalid => "invalid",
+            Self::Unparsable => "unparsable",
         })
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct Solution2 {
     source_layout: Layout,
-    content: SolutionContent,
+    pub content: SolutionContent,
 }
 impl Solution2 {
     pub fn parse(source: String, vrp: &Vrp) -> Self {
@@ -194,6 +202,20 @@ impl Solution2 {
         }
     }
 
+    pub fn objective(&self) -> Option<u64> {
+        match &self.content {
+            SolutionContent::Parsed { objective, .. } if self.state().is_ok() => Some(**objective),
+            _ => None,
+        }
+    }
+
+    pub fn state(&self) -> State {
+        match &self.content {
+            SolutionContent::Parsed { diagnostics, .. } => diagnostics.state(),
+            SolutionContent::Unparsable { .. } => State::Unparsable,
+        }
+    }
+
     pub fn print_diagnostics(&self) {
         match &self.content {
             SolutionContent::Parsed { diagnostics, .. } => {
@@ -207,7 +229,9 @@ impl Solution2 {
         }
     }
 }
-enum SolutionContent {
+
+#[derive(Debug, Clone)]
+pub enum SolutionContent {
     Parsed {
         objective: Loc<u64>,
         routes: Vec<Loc<Route2>>,
@@ -217,6 +241,8 @@ enum SolutionContent {
         errors: Vec<Loc<ParseSolutionError>>,
     },
 }
+
+#[derive(Debug, Clone)]
 pub struct Route2 {
     pub id: Loc<u32>,
     pub indices: Vec<Loc<u32>>,

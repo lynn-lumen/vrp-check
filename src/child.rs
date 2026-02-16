@@ -55,10 +55,7 @@ impl ChildProcessWatcher {
         }
     }
 
-    pub fn read_solutions(
-        &mut self,
-        vrp: &Vrp,
-    ) -> Vec<Result<(Solution, SolutionCheck), ParseSolutionError>> {
+    pub fn read_solutions(&mut self, vrp: &Vrp) -> Vec<Solution2> {
         let mut pending = vec![];
         if let Some(receiver) = &self.receiver {
             for event in receiver.try_iter() {
@@ -67,12 +64,12 @@ impl ChildProcessWatcher {
                         if out.trim().is_empty() {
                             let mut buffer = String::new();
                             std::mem::swap(&mut self.buffer, &mut buffer);
-                            Solution2::parse(buffer.clone(), vrp).print_diagnostics();
-                            let solution = Solution::from_serialized(buffer).map(|s| {
-                                let check = vrp.comment_solution(&s);
-                                (s, check)
-                            });
-                            pending.push(solution);
+                            // let solution = Solution::from_serialized(buffer).map(|s| {
+                            //     let check = vrp.comment_solution(&s);
+                            //     (s, check)
+                            // });
+
+                            pending.push(Solution2::parse(buffer.clone(), vrp));
                         } else {
                             self.buffer.push_str(&out);
                             self.buffer.push('\n');

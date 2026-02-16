@@ -1,7 +1,7 @@
 use crate::{
     app::{gui::GuiPlugin, points::PointsPlugin, theme::ThemePlugin},
     child::ChildProcessWatcher,
-    solution::{Solution, SolutionCheck},
+    solution::{Solution, Solution2, SolutionCheck},
     vrp::Vrp,
 };
 use bevy::{
@@ -34,17 +34,15 @@ pub fn run_app(vrp: Vrp, solutions: Solutions, process: ChildProcessWatcher) {
 
 #[derive(Debug, Clone, Default, Resource)]
 pub struct Solutions {
-    solutions: Vec<(Solution, SolutionCheck)>,
+    solutions: Vec<Solution2>,
     optimum: Option<u64>,
 }
 impl Solutions {
-    pub fn add(&mut self, solution: Solution, check: SolutionCheck) {
-        self.optimum = Some(
-            self.optimum
-                .unwrap_or(solution.objective)
-                .min(solution.objective),
-        );
-        self.solutions.push((solution, check));
+    pub fn add(&mut self, solution: Solution2) {
+        if let Some(obj) = solution.objective() {
+            self.optimum = Some(self.optimum.unwrap_or(obj).min(obj));
+        }
+        self.solutions.push(solution);
     }
 }
 
@@ -95,10 +93,6 @@ fn update_child_process(
     mut solutions: ResMut<Solutions>,
 ) {
     for solution in process.read_solutions(&vrp) {
-        if let Ok((solution, check)) = solution {
-            solutions.add(solution, check);
-        } else {
-            eprintln!("Invalid solution: {solution:?}");
-        }
+        solutions.add(solution);
     }
 }

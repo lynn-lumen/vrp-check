@@ -11,8 +11,12 @@ use egui_plot::{Bar, BarChart, HLine, Plot};
 
 use crate::{
     app::{Selection, Solutions, theme::Theme},
+    check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
-    solution::{Solution, SolutionCheck, State},
+    parse::Loc,
+    solution::{
+        ParseSolutionError, Route2, Solution, Solution2, SolutionCheck, SolutionContent, State,
+    },
     vrp::Vrp,
 };
 
@@ -102,64 +106,13 @@ fn show_solutions(ui: &mut Ui, solutions: &Solutions, type_registry: &TypeRegist
     if solutions.solutions.is_empty() {
         ui.label("No solutions yet");
     } else {
-        for (i, (solution, check)) in solutions.solutions.iter().enumerate() {
-            let header_collapsing_id = ui.make_persistent_id(i);
-            let should_taggle = ui
-                .memory_mut(|m| m.data.get_temp(header_collapsing_id))
-                .unwrap_or_default();
-            let mut state =
-                CollapsingState::load_with_default_open(ui.ctx(), header_collapsing_id, false);
-            if should_taggle {
-                state.toggle(ui);
-
-                ui.memory_mut(|m| {
-                    let should_toggle =
-                        m.data.get_temp_mut_or_default::<bool>(header_collapsing_id);
-                    *should_toggle = false;
-                });
-            }
-            state
-                .show_header(ui, |ui| {
-                    let response = ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("Solution {i}")).strong());
-                            let image = match check.state() {
-                                State::Valid => {
-                                    egui::Image::new(egui::include_image!("../../assets/ok.png"))
-                                }
-                                State::Warned => egui::Image::new(egui::include_image!(
-                                    "../../assets/warning.png"
-                                )),
-                                State::Invalid => {
-                                    egui::Image::new(egui::include_image!("../../assets/error.png"))
-                                }
-                            }
-                            .tint(color_to_egui(theme.state_color(&check.state())))
-                            .max_size(egui::Vec2::new(20.0, 20.0));
-                            ui.add(image);
-                        });
-                        ui.separator();
-                    });
-                    let id = ui.make_persistent_id(usize::MAX - i);
-                    if ui
-                        .interact(response.response.rect, id, Sense::click())
-                        .clicked()
-                    {
-                        ui.memory_mut(|m| {
-                            let should_toggle =
-                                m.data.get_temp_mut_or_default::<bool>(header_collapsing_id);
-                            *should_toggle = true;
-                        });
-                    }
-                })
-                .body(|ui| {
-                    show_solution_details(ui, solution, check, theme, type_registry);
-                });
+        for (i, solution) in solutions.solutions.iter().enumerate() {
+            show_solution(solution, i, ui, theme);
         }
-        show_solutions_bar_chart(ui, solutions, theme);
+        // show_solutions_bar_chart(ui, solutions, theme);
     }
 }
-fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
+/* fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
     let mut objectives: Vec<_> = solutions.solutions.iter().map(|s| s.0.objective).collect();
     objectives.sort();
     let min = objectives[0].min(solutions.optimum.unwrap_or(u64::MAX));
@@ -191,7 +144,7 @@ fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
                 plot_ui.hline(HLine::new("Known optimum", optimum as f64));
             }
         });
-}
+} */
 fn show_solution_details(
     ui: &mut Ui,
     solution: &Solution,
@@ -326,4 +279,86 @@ fn show_msg_box<R>(ui: &mut Ui, img: Image<'_>, content: impl Fn(&mut Ui) -> R) 
         ui.add(img);
         ui.vertical(content);
     });
+}
+
+pub fn show_solution(solution: &Solution2, solution_number: usize, ui: &mut Ui, theme: &Theme) {
+    let header_collapsing_id = ui.make_persistent_id(solution_number);
+    let should_taggle = ui
+        .memory_mut(|m| m.data.get_temp(header_collapsing_id))
+        .unwrap_or_default();
+    let mut state = CollapsingState::load_with_default_open(ui.ctx(), header_collapsing_id, false);
+    if should_taggle {
+        state.toggle(ui);
+
+        ui.memory_mut(|m| {
+            let should_toggle = m.data.get_temp_mut_or_default::<bool>(header_collapsing_id);
+            *should_toggle = false;
+        });
+    }
+    state
+        .show_header(ui, |ui| {
+            let response = ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("Solution {solution_number}")).strong());
+                    let image = match solution.state() {
+                        State::Valid => {
+                            egui::Image::new(egui::include_image!("../../assets/ok.png"))
+                        }
+                        State::Warned => {
+                            egui::Image::new(egui::include_image!("../../assets/warning.png"))
+                        }
+                        State::Invalid | State::Unparsable => {
+                            egui::Image::new(egui::include_image!("../../assets/error.png"))
+                        }
+                    }
+                    .tint(color_to_egui(theme.state_color(&solution.state())))
+                    .max_size(egui::Vec2::new(20.0, 20.0));
+                    ui.add(image);
+                });
+                ui.separator();
+            });
+            let id = ui.make_persistent_id(usize::MAX - solution_number);
+            if ui
+                .interact(response.response.rect, id, Sense::click())
+                .clicked()
+            {
+                ui.memory_mut(|m| {
+                    let should_toggle =
+                        m.data.get_temp_mut_or_default::<bool>(header_collapsing_id);
+                    *should_toggle = true;
+                });
+            }
+        })
+        .body(|ui| {
+            solution_details(solution, ui, theme);
+        });
+}
+
+fn solution_details(solution: &Solution2, ui: &mut Ui, theme: &Theme) {
+    match &solution.content {
+        SolutionContent::Parsed {
+            objective,
+            routes,
+            diagnostics,
+        } => {
+            parsed_solution(objective, routes, diagnostics, ui, theme);
+        }
+        SolutionContent::Unparsable { errors } => {
+            solution_parse_errors(errors, ui, theme);
+        }
+    }
+}
+fn parsed_solution(
+    objective: &Loc<u64>,
+    routes: &[Loc<Route2>],
+    diagnostics: &SolutionDiagnostics,
+    ui: &mut Ui,
+    theme: &Theme,
+) {
+    ui.label("Solution");
+}
+fn solution_parse_errors(errors: &[Loc<ParseSolutionError>], ui: &mut Ui, theme: &Theme) {
+    for err in errors {
+        show_error_box(ui, |ui| ui.label(err.to_string()), theme);
+    }
 }
