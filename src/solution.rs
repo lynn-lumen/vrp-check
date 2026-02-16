@@ -135,12 +135,12 @@ impl SolutionCheck {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum State {
-    Valid,
-    Warned,
-    Invalid,
-    Unparsable,
+    Valid = 0,
+    Warned = 1,
+    Invalid = 2,
+    Unparsable = 3,
 }
 impl State {
     pub fn is_ok(&self) -> bool {
@@ -204,7 +204,7 @@ impl Solution2 {
 
     pub fn objective(&self) -> Option<u64> {
         match &self.content {
-            SolutionContent::Parsed { objective, .. } if self.state().is_ok() => Some(**objective),
+            SolutionContent::Parsed { objective, .. } => Some(**objective),
             _ => None,
         }
     }

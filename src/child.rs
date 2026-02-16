@@ -9,11 +9,7 @@ use std::{
 
 use bevy::ecs::resource::Resource;
 
-use crate::{
-    cli::SolverArgs,
-    solution::{ParseSolutionError, Solution, Solution2, SolutionCheck},
-    vrp::Vrp,
-};
+use crate::{cli::SolverArgs, solution::Solution2, vrp::Vrp};
 
 #[derive(Debug, Resource)]
 pub struct ChildProcessWatcher {

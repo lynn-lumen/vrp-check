@@ -7,7 +7,7 @@ use bevy_egui::{
     prelude::*,
 };
 use bevy_inspector_egui::{DefaultInspectorConfigPlugin, reflect_inspector::ui_for_value_readonly};
-use egui_plot::{Bar, BarChart, HLine, Plot};
+use egui_plot::{Bar, BarChart, HLine, Plot, PlotPoint};
 
 use crate::{
     app::{Selection, Solutions, theme::Theme},
@@ -49,7 +49,7 @@ fn draw_egui(
                 ui.label(format!("Edge-weight-type: {}", vrp.edge_weight_type));
                 ui.label(format!("Capacity: {}", vrp.capacity));
                 ui.separator();
-                show_solutions(ui, &solutions, &type_registry.0.read(), &theme);
+                show_solutions(ui, &solutions, &theme);
                 ui.separator();
                 if let Some(selection) = selection {
                     match &*selection {
@@ -102,27 +102,35 @@ fn draw_egui(
     Ok(())
 }
 
-fn show_solutions(ui: &mut Ui, solutions: &Solutions, type_registry: &TypeRegistry, theme: &Theme) {
+fn show_solutions(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
     if solutions.solutions.is_empty() {
         ui.label("No solutions yet");
     } else {
         for (i, solution) in solutions.solutions.iter().enumerate() {
             show_solution(solution, i, ui, theme);
         }
-        // show_solutions_bar_chart(ui, solutions, theme);
+        show_solutions_bar_chart(ui, solutions, theme);
     }
 }
-/* fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
-    let mut objectives: Vec<_> = solutions.solutions.iter().map(|s| s.0.objective).collect();
+fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
+    let mut objectives: Vec<_> = solutions
+        .solutions
+        .iter()
+        .flat_map(|s| s.objective())
+        .collect();
     objectives.sort();
-    let min = objectives[0].min(solutions.optimum.unwrap_or(u64::MAX));
-    let max = objectives[objectives.len() - 1].max(solutions.optimum.unwrap_or(u64::MIN));
+    if objectives.is_empty() {
+        objectives.push(100);
+    }
+    let min = objectives[0].min(solutions.optimum.unwrap_or(u64::MAX)) as f64 * 0.8;
+    let max =
+        objectives[objectives.len() - 1].max(solutions.optimum.unwrap_or(u64::MIN)) as f64 * 1.1;
 
     let bars = solutions
         .solutions
         .iter()
-        .map(|s| (s.0.objective, s.1.state()))
         .enumerate()
+        .flat_map(|(i, s)| s.objective().map(|objective| (i, (objective, s.state()))))
         .map(|(i, (objective, state))| {
             Bar::new(i as f64, objective as f64)
                 .fill(color_to_egui(theme.state_color(&state)))
@@ -132,7 +140,7 @@ fn show_solutions(ui: &mut Ui, solutions: &Solutions, type_registry: &TypeRegist
     let chart = BarChart::new("Solution objectives", bars);
     Plot::new("solutions")
         .height(150.0)
-        .default_y_bounds(min as f64 * 0.8, max as f64 * 1.1)
+        .default_y_bounds(min, max)
         .allow_zoom(false)
         .allow_scroll(false)
         .allow_boxed_zoom(false)
@@ -140,11 +148,23 @@ fn show_solutions(ui: &mut Ui, solutions: &Solutions, type_registry: &TypeRegist
         .allow_axis_zoom_drag(false)
         .show(ui, |plot_ui| {
             plot_ui.add(chart);
+            for i in 0..solutions.solutions.len() {
+                if solutions.solutions[i].objective().is_none() {
+                    plot_ui.add(
+                        egui_plot::Text::new(
+                            format!("Solution {i} (unparsable)"),
+                            PlotPoint::new(0, (max + min) / 2.0),
+                            RichText::new("?").size(40.0),
+                        )
+                        .color(color_to_egui(theme.state_color(&State::Unparsable))),
+                    );
+                }
+            }
             if let Some(optimum) = solutions.optimum {
                 plot_ui.hline(HLine::new("Known optimum", optimum as f64));
             }
         });
-} */
+}
 fn show_solution_details(
     ui: &mut Ui,
     solution: &Solution,

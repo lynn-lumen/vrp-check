@@ -12,7 +12,6 @@ use crate::{
     app::Solutions,
     child::{ChildProcessStatus, ChildProcessWatcher},
     cli::{Cli, CommandAction, GuiCondition, SolverArgs},
-    solution::{ParseSolutionError, Solution, Solution2, SolutionCheck},
     vrp::Vrp,
 };
 
@@ -40,29 +39,32 @@ fn main() -> Result<(), std::io::Error> {
     }
 }
 
-fn verify(solver: SolverArgs, instance: PathBuf, gui: GuiCondition) -> std::io::Result<()> {
+fn verify(
+    solver: SolverArgs,
+    instance: PathBuf,
+    gui_condition: GuiCondition,
+) -> std::io::Result<()> {
     let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
 
-    let solutions = Solutions::default();
+    let mut solutions = Solutions::default();
     let mut child = ChildProcessWatcher::new_from_command(solver, &instance)?;
 
-    if matches!(gui, GuiCondition::Always) {
-        crate::app::run_app(vrp, solutions, child);
-    } else {
-        loop {
-            match child.status() {
-                ChildProcessStatus::Completed(status) => {
-                    print_new_solutions(child.read_solutions(&vrp));
-                    println!("The solver exited with status {status}");
-                    break;
-                }
-                ChildProcessStatus::NotConnected => {
-                    break;
-                }
-                _ => {
-                    print_new_solutions(child.read_solutions(&vrp));
-                }
+    loop {
+        match child.status() {
+            ChildProcessStatus::Completed(_status) => {
+                solutions.add_many(child.read_solutions(&vrp));
+                break;
             }
+            ChildProcessStatus::NotConnected => {
+                break;
+            }
+            _ => {
+                solutions.add_many(child.read_solutions(&vrp));
+            }
+        }
+        if gui_condition.show(solutions.state()) {
+            crate::app::run_app(vrp, solutions, child);
+            break;
         }
     }
     Ok(())
@@ -76,9 +78,5 @@ fn view_instance(instance: PathBuf, _solutions: bool) -> std::io::Result<()> {
     Ok(())
 }
 fn clear_cache(_best_objectives: bool) -> std::io::Result<()> {
-    todo!()
-}
-
-fn print_new_solutions(_solutions: Vec<Solution2>) {
     todo!()
 }
