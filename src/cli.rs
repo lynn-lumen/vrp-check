@@ -1,7 +1,7 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
-use crate::solution::State;
+use crate::solution::SolutionState;
 
 #[derive(Debug, Clone, Parser)]
 pub struct Cli {
@@ -54,11 +54,11 @@ pub enum GuiCondition {
     Never,
 }
 impl GuiCondition {
-    pub fn show(&self, state: State) -> bool {
+    pub fn show(&self, state: SolutionState) -> bool {
         match self {
             GuiCondition::Always => true,
-            GuiCondition::OnWarning => state >= State::Warned,
-            GuiCondition::OnError => state >= State::Invalid,
+            GuiCondition::OnWarning => state >= SolutionState::Warned,
+            GuiCondition::OnError => state >= SolutionState::Invalid,
             GuiCondition::Never => false,
         }
     }

@@ -9,9 +9,7 @@ use std::{
 };
 use thiserror::Error;
 
-use bevy::{ecs::resource::Resource, platform::collections::HashSet, reflect::Reflect};
-
-use crate::solution::{Solution, SolutionCheck};
+use bevy::{ecs::resource::Resource, reflect::Reflect};
 
 #[derive(Debug, Clone, Resource)]
 pub struct Vrp {
@@ -68,88 +66,6 @@ pub struct VrpInstance {
     pub depot: u32,
     pub capacity: u32,
 }
-impl VrpInstance {
-    pub fn comment_solution(&self, solution: &Solution) -> SolutionCheck {
-        let mut routes_over_capacity = vec![];
-        let objective = {
-            let mut objective = 0;
-            let dist = match self.edge_weight_type {
-                EdgeWeightType::Euclidian => dist_euc_2d,
-                EdgeWeightType::Ceil => dist_ceil_2d,
-                EdgeWeightType::Manhattan => dist_man_2d,
-            };
-            for r in &solution.routes {
-                let mut load = 0;
-                for i in &r.indices {
-                    let Some(a) = self.node_coords.iter().find(|n| n.kunden_nummer == *i) else {
-                        continue;
-                    };
-                    load += a.demand;
-                }
-                if load > self.capacity {
-                    routes_over_capacity.push((r.id, load));
-                }
-
-                for i in r.indices.windows(2) {
-                    let Some(a) = self.node_coords.iter().find(|n| n.kunden_nummer == i[0]) else {
-                        continue;
-                    };
-                    let Some(b) = self.node_coords.iter().find(|n| n.kunden_nummer == i[1]) else {
-                        continue;
-                    };
-                    objective += dist(a, b);
-                }
-            }
-            (objective != solution.objective).then_some(objective)
-        };
-
-        let mut nodes: HashMap<u32, HashSet<u32>> = self
-            .node_coords
-            .iter()
-            .map(|n| (n.kunden_nummer, HashSet::new()))
-            .collect();
-        let mut unknown_nodes = vec![];
-        let mut routes_with_duplicate_nodes = vec![];
-
-        for route in &solution.routes {
-            let mut indices = route.indices.clone();
-            indices.sort();
-            let (dedup, duplicates) = indices.partition_dedup();
-            if !duplicates.is_empty() {
-                routes_with_duplicate_nodes.push((route.id, duplicates.iter().copied().collect()));
-            }
-
-            for i in dedup {
-                let Some(r) = nodes.get_mut(i) else {
-                    unknown_nodes.push((route.id, *i));
-                    continue;
-                };
-
-                r.insert(route.id);
-            }
-        }
-
-        let unvisited: Vec<_> = nodes
-            .iter()
-            .filter(|(_k, v)| v.is_empty())
-            .map(|(k, _v)| *k)
-            .collect();
-        let visited_by_many = nodes
-            .iter()
-            .filter(|(k, v)| v.len() > 1 && **k != self.depot)
-            .map(|(k, v)| (*k, v.clone()))
-            .collect();
-        SolutionCheck {
-            objective,
-            unknown_nodes,
-            unvisited,
-            visited_by_many,
-            routes_with_duplicate_nodes,
-            routes_over_capacity,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct VrpMetadata {
     pub name: String,
@@ -483,20 +399,4 @@ impl From<ParseVrpTypeError> for VrpParseError {
     fn from(value: ParseVrpTypeError) -> Self {
         Self::ParseVrpTypeError(value)
     }
-}
-
-fn dist_euc_2d(a: &NodeCoord, b: &NodeCoord) -> u64 {
-    let dx = a.x.abs_diff(b.x) as f64;
-    let dy = a.y.abs_diff(b.y) as f64;
-    (dx * dx + dy * dy).sqrt().round() as u64
-}
-fn dist_ceil_2d(a: &NodeCoord, b: &NodeCoord) -> u64 {
-    let dx = a.x.abs_diff(b.x) as f64;
-    let dy = a.y.abs_diff(b.y) as f64;
-    (dx * dx + dy * dy).sqrt().ceil() as u64
-}
-fn dist_man_2d(a: &NodeCoord, b: &NodeCoord) -> u64 {
-    let dx = a.x.abs_diff(b.x);
-    let dy = a.y.abs_diff(b.y);
-    (dx + dy) as u64
 }

@@ -1,7 +1,7 @@
 use crate::{
     app::{gui::GuiPlugin, points::PointsPlugin, theme::ThemePlugin},
     child::ChildProcessWatcher,
-    solution::{Solution2, State},
+    solution::{Solution, SolutionState},
     vrp::Vrp,
 };
 use bevy::{
@@ -34,16 +34,16 @@ pub fn run_app(vrp: Vrp, solutions: Solutions, process: ChildProcessWatcher) {
 
 #[derive(Debug, Clone, Default, Resource)]
 pub struct Solutions {
-    solutions: Vec<Solution2>,
+    solutions: Vec<Solution>,
     optimum: Option<u64>,
 }
 impl Solutions {
-    pub fn add_many(&mut self, solutions: Vec<Solution2>) {
+    pub fn add_many(&mut self, solutions: Vec<Solution>) {
         for s in solutions {
             self.add(s);
         }
     }
-    pub fn add(&mut self, solution: Solution2) {
+    pub fn add(&mut self, solution: Solution) {
         solution.print_diagnostics();
         if let Some(obj) = solution.objective()
             && solution.state().is_ok()
@@ -52,8 +52,8 @@ impl Solutions {
         }
         self.solutions.push(solution);
     }
-    pub fn state(&self) -> State {
-        let mut state = State::Valid;
+    pub fn state(&self) -> SolutionState {
+        let mut state = SolutionState::Valid;
         for s in &self.solutions {
             state = state.max(s.state());
         }

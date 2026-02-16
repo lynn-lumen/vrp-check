@@ -1,153 +1,25 @@
-use std::{
-    fmt::Display,
-    num::ParseIntError,
-    ops::{Deref, DerefMut},
-};
-
-use bevy::{platform::collections::HashSet, reflect::Reflect};
+use std::{fmt::Display, num::ParseIntError};
 use thiserror::Error;
 
 use crate::{
     check::SolutionDiagnostics,
-    parse::{Layout, Loc},
+    parse::{Loc, SourceLayout, Span},
     vrp::Vrp,
 };
 
-#[derive(Debug, Clone, Default, Reflect)]
-pub struct Solution {
-    pub objective: u64,
-    pub routes: Vec<Route>,
-}
-impl Solution {
-    pub fn from_serialized(ser: String) -> Result<Self, ParseSolutionError> {
-        let mut lines = ser.lines();
-        let mut routes = vec![];
-        let objective = parse_objective(lines.next())?;
-        for l in lines {
-            if l.is_empty() {
-                break;
-            }
-            routes.push(parse_route(l)?);
-        }
-
-        Ok(Solution { objective, routes })
-    }
-}
-
-#[derive(Debug, Clone, Default, Reflect)]
-pub struct Route {
-    pub id: u32,
-    pub indices: Vec<u32>,
-}
-impl Deref for Route {
-    type Target = Vec<u32>;
-    fn deref(&self) -> &Self::Target {
-        &self.indices
-    }
-}
-impl DerefMut for Route {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.indices
-    }
-}
-
-fn parse_route(route: &str) -> Result<Route, ParseSolutionError> {
-    let mut tokens = route.trim().split_ascii_whitespace();
-    let start = tokens.next();
-    if start != Some("ROUTE") {
-        return Err(ParseSolutionError::UnexpectedToken(
-            start.unwrap_or_default().to_owned(),
-            "<ROUTE>",
-        ));
-    }
-
-    let id = tokens
-        .next()
-        .unwrap_or_default()
-        .parse()
-        .map_err(ParseSolutionError::ParseRouteId)?;
-    let mut indices = vec![];
-    for idx in tokens {
-        indices.push(idx.parse().map_err(ParseSolutionError::ParseRouteStop)?);
-    }
-    Ok(Route { indices, id })
-}
-fn parse_objective(objective: Option<&str>) -> Result<u64, ParseSolutionError> {
-    let Some(objective) = objective else {
-        return Err(ParseSolutionError::MissingObjective);
-    };
-    let mut tokens = objective.trim().split_ascii_whitespace();
-    let start = tokens.next();
-    if start != Some("OBJECTIVE") {
-        return Err(if let Some(start) = start {
-            ParseSolutionError::UnexpectedToken(start.to_owned(), "<OBJECTIVE>")
-        } else {
-            ParseSolutionError::MissingObjective
-        });
-    }
-
-    let objective = tokens
-        .next()
-        .unwrap_or_default()
-        .parse()
-        .map_err(ParseSolutionError::ParseObjective)?;
-    if let Some(end) = tokens.next() {
-        return Err(ParseSolutionError::UnexpectedToken(
-            end.to_owned(),
-            " no token ",
-        ));
-    }
-    Ok(objective)
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct SolutionCheck {
-    /// If this value is Some, the objective given by the solution is different from the one computed here.
-    pub objective: Option<u64>,
-    /// A list of ids of nodes referenced by the solution, that did not exist in the problem.
-    pub unknown_nodes: Vec<(u32, u32)>,
-    /// A list of ids of nodes that were not visited by the solution.
-    pub unvisited: Vec<u32>,
-    /// A list of ids of routes exceeding the capacity and their capacities.
-    pub routes_over_capacity: Vec<(u32, u32)>,
-    /// A list of ids of routes and the nodes that route visited multiple times.
-    ///
-    /// This does not indicate an invalid solution, but it does make the solution suboptimal.
-    pub routes_with_duplicate_nodes: Vec<(u32, HashSet<u32>)>,
-    /// A list of ids of nodes that were visited by more than one route (excluding the depot).
-    ///
-    /// This does not indicate an invalid solution, but it does make the solution suboptimal.
-    pub visited_by_many: Vec<(u32, HashSet<u32>)>,
-}
-impl SolutionCheck {
-    pub fn state(&self) -> State {
-        if self.objective.is_some()
-            || !self.unknown_nodes.is_empty()
-            || !self.unvisited.is_empty()
-            || !self.routes_over_capacity.is_empty()
-        {
-            State::Invalid
-        } else if !self.routes_with_duplicate_nodes.is_empty() || !self.visited_by_many.is_empty() {
-            State::Warned
-        } else {
-            State::Valid
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum State {
+pub enum SolutionState {
     Valid = 0,
     Warned = 1,
     Invalid = 2,
     Unparsable = 3,
 }
-impl State {
+impl SolutionState {
     pub fn is_ok(&self) -> bool {
-        matches!(self, State::Valid | State::Warned)
+        matches!(self, SolutionState::Valid | SolutionState::Warned)
     }
 }
-impl Display for State {
+impl Display for SolutionState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Valid => "valid",
@@ -159,13 +31,13 @@ impl Display for State {
 }
 
 #[derive(Debug, Clone)]
-pub struct Solution2 {
-    source_layout: Layout,
+pub struct Solution {
+    source_layout: SourceLayout,
     pub content: SolutionContent,
 }
-impl Solution2 {
+impl Solution {
     pub fn parse(source: String, vrp: &Vrp) -> Self {
-        let layout = Layout::new(source);
+        let layout = SourceLayout::new(source);
         let mut lines = layout.lines();
 
         let mut errors = vec![];
@@ -187,7 +59,7 @@ impl Solution2 {
             }
         }
 
-        Solution2 {
+        Solution {
             source_layout: layout,
             content: if errors.is_empty() {
                 let objective = objective.unwrap();
@@ -209,10 +81,10 @@ impl Solution2 {
         }
     }
 
-    pub fn state(&self) -> State {
+    pub fn state(&self) -> SolutionState {
         match &self.content {
             SolutionContent::Parsed { diagnostics, .. } => diagnostics.state(),
-            SolutionContent::Unparsable { .. } => State::Unparsable,
+            SolutionContent::Unparsable { .. } => SolutionState::Unparsable,
         }
     }
 
@@ -234,7 +106,7 @@ impl Solution2 {
 pub enum SolutionContent {
     Parsed {
         objective: Loc<u64>,
-        routes: Vec<Loc<Route2>>,
+        routes: Vec<Loc<Route>>,
         diagnostics: SolutionDiagnostics,
     },
     Unparsable {
@@ -243,12 +115,23 @@ pub enum SolutionContent {
 }
 
 #[derive(Debug, Clone)]
-pub struct Route2 {
+pub struct Route {
     pub id: Loc<u32>,
     pub indices: Vec<Loc<u32>>,
 }
+impl Route {
+    pub fn indices_span(&self) -> Span {
+        if self.indices.is_empty() {
+            self.id.end()
+        } else {
+            self.indices[0]
+                .span()
+                .union(self.indices[self.indices.len() - 1].span())
+        }
+    }
+}
 
-fn route(source: Loc<&str>) -> Result<Loc<Route2>, Vec<Loc<ParseSolutionError>>> {
+fn route(source: Loc<&str>) -> Result<Loc<Route>, Vec<Loc<ParseSolutionError>>> {
     let mut tokens = source.tokens();
     let token = tokens.next().unwrap();
     if *token != "ROUTE" {
@@ -275,7 +158,7 @@ fn route(source: Loc<&str>) -> Result<Loc<Route2>, Vec<Loc<ParseSolutionError>>>
     if let Ok(id) = id
         && errors.is_empty()
     {
-        Ok(source.replace(Route2 { id, indices }))
+        Ok(source.replace(Route { id, indices }))
     } else {
         if let Err(id_err) = id {
             errors.insert(0, id_err.map(ParseSolutionError::ParseRouteId));

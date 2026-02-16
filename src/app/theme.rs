@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use bevy_egui::prelude::*;
 
-use crate::{app::points::PointState, solution::State};
+use crate::{app::points::PointState, solution::SolutionState};
 
 pub struct ThemePlugin;
 impl Plugin for ThemePlugin {
@@ -64,12 +64,12 @@ impl Theme {
         }
     }
 
-    pub fn state_color(&self, state: &State) -> Color {
+    pub fn state_color(&self, state: &SolutionState) -> Color {
         match state {
-            State::Valid => self.colors().valid,
-            State::Warned => self.colors().warning,
-            State::Invalid => self.colors().error,
-            State::Unparsable => self.colors().error,
+            SolutionState::Valid => self.colors().valid,
+            SolutionState::Warned => self.colors().warning,
+            SolutionState::Invalid => self.colors().error,
+            SolutionState::Unparsable => self.colors().error,
         }
     }
 }

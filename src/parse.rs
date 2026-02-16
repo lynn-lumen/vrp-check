@@ -19,6 +19,13 @@ impl Span {
         },
     };
 
+    pub fn union(&self, other: Self) -> Self {
+        Self {
+            start: self.start.min(other.start),
+            end: self.end.max(other.end),
+        }
+    }
+
     fn len(&self) -> usize {
         (self.end.column - self.start.column).max(1)
     }
@@ -131,10 +138,6 @@ impl<T> Loc<T> {
         }
     }
 
-    pub fn value(self) -> T {
-        self.value
-    }
-
     pub fn span(&self) -> Span {
         self.span
     }
@@ -177,11 +180,11 @@ impl Loc<&str> {
 }
 
 #[derive(Debug, Clone)]
-pub struct Layout {
+pub struct SourceLayout {
     source: String,
     lines: Vec<Range<usize>>,
 }
-impl Layout {
+impl SourceLayout {
     pub fn new(source: String) -> Self {
         let lines = source
             .lines()
@@ -203,6 +206,22 @@ impl Layout {
 
     fn line(&self, line_number: Line) -> &str {
         &self.source[self.lines[line_number.0]]
+    }
+
+    pub fn print_diagnostic_warning<T: ToString>(&self, warning: &Loc<T>) {
+        self.print_warning_at(warning.deref(), warning.span());
+    }
+
+    pub fn print_warning_at<T: ToString>(&self, warning: &T, span: Span) {
+        self.print_warning_at_spans(warning, std::iter::once(span));
+    }
+
+    pub fn print_warning_at_spans<T: ToString>(
+        &self,
+        warning: &T,
+        span: impl Iterator<Item = Span>,
+    ) {
+        self.print_diagnostic(DiagnosticKind::Warning, &warning.to_string(), span);
     }
 
     pub fn print_diagnostic_error<T: ToString>(&self, error: &Loc<T>) {

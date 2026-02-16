@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    parse::{Layout, Loc, Span},
-    solution::{Route2, State},
+    parse::{Loc, SourceLayout, Span},
+    solution::{Route, SolutionState},
     vrp::{EdgeWeightType, NodeCoord, Vrp},
 };
 
@@ -57,24 +57,41 @@ impl NonLoopingRoute {
 
 #[derive(Debug, Clone)]
 pub struct SolutionDiagnostics {
+    // Errors
     /// If this value is Some, the objective given by the solution is different from the one computed here.
     objective: Option<IncorrectObjective>,
     unknown_nodes: BTreeMap<u32, IssuesWithinRoute>,
     non_looping_routes: BTreeMap<u32, NonLoopingRoute>,
+
+    // Warnings
+    /// Routes that do not include any nodes beside the depot are probably unintentional.
+    empty_routes: BTreeMap<u32, Span>,
 }
 impl SolutionDiagnostics {
-    pub fn diagnose(objective: &Loc<u64>, routes: &[Loc<Route2>], vrp: &Vrp) -> Self {
+    pub fn diagnose(objective: &Loc<u64>, routes: &[Loc<Route>], vrp: &Vrp) -> Self {
         let unknown_nodes = Self::unknown_nodes(routes, vrp);
         let non_looping_routes = Self::non_looping_routes(routes, vrp);
         let objective = Self::objective(objective, routes, vrp);
+        let empty_routes = Self::empty_routes(routes, vrp);
         Self {
             objective,
             unknown_nodes,
             non_looping_routes,
+            empty_routes,
         }
     }
 
-    fn non_looping_routes(routes: &[Loc<Route2>], vrp: &Vrp) -> BTreeMap<u32, NonLoopingRoute> {
+    fn empty_routes(routes: &[Loc<Route>], vrp: &Vrp) -> BTreeMap<u32, Span> {
+        let mut empty_routes = BTreeMap::new();
+        for r in routes {
+            if r.indices.iter().all(|i| **i == vrp.depot) {
+                empty_routes.insert(*r.id, r.indices_span());
+            }
+        }
+        empty_routes
+    }
+
+    fn non_looping_routes(routes: &[Loc<Route>], vrp: &Vrp) -> BTreeMap<u32, NonLoopingRoute> {
         let mut non_looping_routes = BTreeMap::new();
         for r in routes {
             if r.indices.is_empty() {
@@ -90,7 +107,7 @@ impl SolutionDiagnostics {
         non_looping_routes
     }
 
-    fn unknown_nodes(routes: &[Loc<Route2>], vrp: &Vrp) -> BTreeMap<u32, IssuesWithinRoute> {
+    fn unknown_nodes(routes: &[Loc<Route>], vrp: &Vrp) -> BTreeMap<u32, IssuesWithinRoute> {
         let mut unknown_nodes = BTreeMap::new();
         for r in routes {
             for i in &r.indices {
@@ -108,7 +125,7 @@ impl SolutionDiagnostics {
 
     fn objective(
         proposed_objective: &Loc<u64>,
-        routes: &[Loc<Route2>],
+        routes: &[Loc<Route>],
         vrp: &Vrp,
     ) -> Option<IncorrectObjective> {
         let mut objective = 0;
@@ -135,7 +152,7 @@ impl SolutionDiagnostics {
     }
 }
 impl SolutionDiagnostics {
-    pub fn print(&self, layout: &Layout) {
+    pub fn print(&self, layout: &SourceLayout) {
         if let Some(objective) = self.objective {
             layout.print_error_at(
                 &format!(
@@ -154,16 +171,22 @@ impl SolutionDiagnostics {
                 route.spans().into_iter(),
             );
         }
+        for (route_id, span) in &self.empty_routes {
+            layout.print_warning_at(
+                &format!("Route `{route_id}` does not visit any nodes (besides the depot)."),
+                *span,
+            );
+        }
     }
 
-    pub fn state(&self) -> State {
+    pub fn state(&self) -> SolutionState {
         if self.objective.is_none()
             && self.non_looping_routes.is_empty()
             && self.unknown_nodes.is_empty()
         {
-            State::Valid
+            SolutionState::Valid
         } else {
-            State::Invalid
+            SolutionState::Invalid
         }
     }
 }

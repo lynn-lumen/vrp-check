@@ -1,7 +1,9 @@
-use bevy::{prelude::*, reflect::TypeRegistry};
+use std::ops::Deref;
+
+use bevy::prelude::*;
 use bevy_egui::{
     egui::{
-        Align, Color32, Image, Label, Layout, RichText, ScrollArea, Sense, Ui,
+        Align, CollapsingHeader, Color32, Image, Label, Layout, RichText, ScrollArea, Sense, Ui,
         collapsing_header::CollapsingState,
     },
     prelude::*,
@@ -14,9 +16,7 @@ use crate::{
     check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
     parse::Loc,
-    solution::{
-        ParseSolutionError, Route2, Solution, Solution2, SolutionCheck, SolutionContent, State,
-    },
+    solution::{ParseSolutionError, Route, Solution, SolutionContent, SolutionState},
     vrp::Vrp,
 };
 
@@ -76,14 +76,14 @@ fn draw_egui(
                     ChildProcessStatus::Completed(s) if s.success() => {
                         ui.add(
                             Image::new(egui::include_image!("../../assets/ok.png"))
-                                .tint(color_to_egui(theme.state_color(&State::Valid)))
+                                .tint(color_to_egui(theme.state_color(&SolutionState::Valid)))
                                 .max_size(egui::Vec2::new(20.0, 20.0)),
                         );
                     }
                     ChildProcessStatus::Completed(s) if !s.success() => {
                         ui.add(
                             Image::new(egui::include_image!("../../assets/error.png"))
-                                .tint(color_to_egui(theme.state_color(&State::Invalid)))
+                                .tint(color_to_egui(theme.state_color(&SolutionState::Invalid)))
                                 .max_size(egui::Vec2::new(20.0, 20.0)),
                         );
                     }
@@ -156,7 +156,7 @@ fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
                             PlotPoint::new(0, (max + min) / 2.0),
                             RichText::new("?").size(40.0),
                         )
-                        .color(color_to_egui(theme.state_color(&State::Unparsable))),
+                        .color(color_to_egui(theme.state_color(&SolutionState::Unparsable))),
                     );
                 }
             }
@@ -164,117 +164,6 @@ fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
                 plot_ui.hline(HLine::new("Known optimum", optimum as f64));
             }
         });
-}
-fn show_solution_details(
-    ui: &mut Ui,
-    solution: &Solution,
-    check: &SolutionCheck,
-    theme: &Theme,
-    type_registry: &TypeRegistry,
-) {
-    if let Some(objective) = check.objective {
-        show_error_box(
-            ui,
-            |ui| {
-                ui.label(format!(
-                    "The objective given in the solution {} is incorrect and should be {}.",
-                    solution.objective, objective
-                ));
-            },
-            theme,
-        );
-    };
-    if !check.unknown_nodes.is_empty() {
-        show_error_box(
-            ui,
-            |ui| {
-                ui.label(format!(
-                    "{} nodes not present in the VRP-problem were referenced by the solution.",
-                    check.unknown_nodes.len(),
-                ));
-                for (route, node) in &check.unknown_nodes {
-                    ui.label(format!("Node {node} referenced by route {route}"));
-                }
-            },
-            theme,
-        );
-    }
-    if !check.unvisited.is_empty() {
-        show_error_box(
-            ui,
-            |ui| {
-                ui.label(format!(
-                    "{} nodes were not visited by the solution.",
-                    check.unvisited.len(),
-                ));
-                for node in &check.unvisited {
-                    ui.label(format!("Node {node} was not visited."));
-                }
-            },
-            theme,
-        );
-    }
-    if !check.routes_over_capacity.is_empty() {
-        show_error_box(
-            ui,
-            |ui| {
-                ui.label(format!(
-                    "{} routes exceeded the capacity.",
-                    check.routes_over_capacity.len(),
-                ));
-                for (route, load) in &check.routes_over_capacity {
-                    ui.label(format!("Route {route} has a load of {load}."));
-                }
-            },
-            theme,
-        );
-    }
-    if !check.routes_with_duplicate_nodes.is_empty() {
-        show_warning_box(
-            ui,
-            |ui| {
-                ui.label(format!(
-                    "{} routes revisit a node after having already traversed through it before.",
-                    check.routes_with_duplicate_nodes.len(),
-                ));
-                for (route, load) in &check.routes_with_duplicate_nodes {
-                    ui.label(format!(
-                        "Route {route} visits the nodes {} more than once.",
-                        String::from_iter(
-                            load.iter()
-                                .map(u32::to_string)
-                                .intersperse_with(|| String::from(", "))
-                        )
-                    ));
-                }
-            },
-            theme,
-        );
-    }
-    if !check.visited_by_many.is_empty() {
-        show_warning_box(
-            ui,
-            |ui| {
-                ui.label(format!(
-                    "{} nodes were visited by more than one route.",
-                    check.visited_by_many.len(),
-                ));
-                for (node, routes) in &check.visited_by_many {
-                    ui.label(format!(
-                        "Node {node} was visited by the routes {}.",
-                        String::from_iter(
-                            routes
-                                .iter()
-                                .map(u32::to_string)
-                                .intersperse_with(|| String::from(", "))
-                        )
-                    ));
-                }
-            },
-            theme,
-        );
-    }
-    ui_for_value_readonly(solution, ui, type_registry);
 }
 
 fn color_to_egui(color: Color) -> Color32 {
@@ -284,13 +173,13 @@ fn color_to_egui(color: Color) -> Color32 {
 
 fn show_error_box<R>(ui: &mut Ui, content: impl Fn(&mut Ui) -> R, theme: &Theme) {
     let img = Image::new(egui::include_image!("../../assets/error.png"))
-        .tint(color_to_egui(theme.state_color(&State::Invalid)))
+        .tint(color_to_egui(theme.state_color(&SolutionState::Invalid)))
         .max_size(egui::Vec2::new(20.0, 20.0));
     show_msg_box(ui, img, content);
 }
 fn show_warning_box<R>(ui: &mut Ui, content: impl Fn(&mut Ui) -> R, theme: &Theme) {
     let img = Image::new(egui::include_image!("../../assets/warning.png"))
-        .tint(color_to_egui(theme.state_color(&State::Warned)))
+        .tint(color_to_egui(theme.state_color(&SolutionState::Warned)))
         .max_size(egui::Vec2::new(20.0, 20.0));
     show_msg_box(ui, img, content);
 }
@@ -301,7 +190,7 @@ fn show_msg_box<R>(ui: &mut Ui, img: Image<'_>, content: impl Fn(&mut Ui) -> R) 
     });
 }
 
-pub fn show_solution(solution: &Solution2, solution_number: usize, ui: &mut Ui, theme: &Theme) {
+pub fn show_solution(solution: &Solution, solution_number: usize, ui: &mut Ui, theme: &Theme) {
     let header_collapsing_id = ui.make_persistent_id(solution_number);
     let should_taggle = ui
         .memory_mut(|m| m.data.get_temp(header_collapsing_id))
@@ -321,13 +210,13 @@ pub fn show_solution(solution: &Solution2, solution_number: usize, ui: &mut Ui, 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("Solution {solution_number}")).strong());
                     let image = match solution.state() {
-                        State::Valid => {
+                        SolutionState::Valid => {
                             egui::Image::new(egui::include_image!("../../assets/ok.png"))
                         }
-                        State::Warned => {
+                        SolutionState::Warned => {
                             egui::Image::new(egui::include_image!("../../assets/warning.png"))
                         }
-                        State::Invalid | State::Unparsable => {
+                        SolutionState::Invalid | SolutionState::Unparsable => {
                             egui::Image::new(egui::include_image!("../../assets/error.png"))
                         }
                     }
@@ -354,7 +243,7 @@ pub fn show_solution(solution: &Solution2, solution_number: usize, ui: &mut Ui, 
         });
 }
 
-fn solution_details(solution: &Solution2, ui: &mut Ui, theme: &Theme) {
+fn solution_details(solution: &Solution, ui: &mut Ui, theme: &Theme) {
     match &solution.content {
         SolutionContent::Parsed {
             objective,
@@ -370,15 +259,62 @@ fn solution_details(solution: &Solution2, ui: &mut Ui, theme: &Theme) {
 }
 fn parsed_solution(
     objective: &Loc<u64>,
-    routes: &[Loc<Route2>],
+    routes: &[Loc<Route>],
     diagnostics: &SolutionDiagnostics,
     ui: &mut Ui,
     theme: &Theme,
 ) {
-    ui.label("Solution");
+    egui::Grid::new("solution-data")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
+                ui.label("objective");
+            });
+            ui.vertical_centered_justified(|ui| {
+                ui_number(objective.deref(), ui);
+            });
+            ui.end_row();
+
+            ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
+                ui.label("routes");
+            });
+            ui.vertical_centered_justified(|ui| {
+                CollapsingHeader::new(format!("{} routes", routes.len())).show(ui, |ui| {
+                    for (i, r) in routes.iter().enumerate() {
+                        egui::Grid::new(i).num_columns(2).show(ui, |ui| {
+                            ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
+                                ui.label("id");
+                            });
+                            ui.vertical_centered_justified(|ui| {
+                                ui_number(r.id.deref(), ui);
+                            });
+                            ui.end_row();
+
+                            ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
+                                ui.label("indices");
+                            });
+                            ui.vertical_centered_justified(|ui| {
+                                ui.label("TODO");
+                            });
+                            ui.end_row();
+                        });
+                    }
+                });
+            });
+            ui.end_row();
+        });
 }
 fn solution_parse_errors(errors: &[Loc<ParseSolutionError>], ui: &mut Ui, theme: &Theme) {
     for err in errors {
         show_error_box(ui, |ui| ui.label(err.to_string()), theme);
     }
+}
+
+fn ui_number<T: ToString>(value: &T, ui: &mut Ui) {
+    ui.add(
+        egui::Button::new(RichText::new(value.to_string()).monospace())
+            .truncate()
+            .right_text("")
+            .sense(egui::Sense::hover()),
+    );
 }

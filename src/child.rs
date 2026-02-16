@@ -9,7 +9,7 @@ use std::{
 
 use bevy::ecs::resource::Resource;
 
-use crate::{cli::SolverArgs, solution::Solution2, vrp::Vrp};
+use crate::{cli::SolverArgs, solution::Solution, vrp::Vrp};
 
 #[derive(Debug, Resource)]
 pub struct ChildProcessWatcher {
@@ -51,7 +51,7 @@ impl ChildProcessWatcher {
         }
     }
 
-    pub fn read_solutions(&mut self, vrp: &Vrp) -> Vec<Solution2> {
+    pub fn read_solutions(&mut self, vrp: &Vrp) -> Vec<Solution> {
         let mut pending = vec![];
         if let Some(receiver) = &self.receiver {
             for event in receiver.try_iter() {
@@ -65,7 +65,7 @@ impl ChildProcessWatcher {
                             //     (s, check)
                             // });
 
-                            pending.push(Solution2::parse(buffer.clone(), vrp));
+                            pending.push(Solution::parse(buffer.clone(), vrp));
                         } else {
                             self.buffer.push_str(&out);
                             self.buffer.push('\n');
@@ -129,6 +129,7 @@ ROUTE 1 2 3a 4 1 abc
         let _ = sender.send(ChildProcessEvent::StdOut(String::from(
             r"OBJECTIVE 5
 ROUTE 1 1 2 3 4 1
+ROUTE 10 1 1
 ROUTE 2 2 3 4 1 19000000
 ROUTE 3 1 700000 7 9 32 1
         ",
