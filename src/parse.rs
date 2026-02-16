@@ -1,4 +1,6 @@
-use std::{ops::Deref, range::Range, str::FromStr};
+use std::{cmp::Ordering, ops::Deref, range::Range, str::FromStr};
+
+use owo_colors::OwoColorize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
@@ -10,6 +12,39 @@ impl Span {
         start: Position::new(usize::MAX, usize::MAX),
         end: Position::new(usize::MAX, usize::MAX),
     };
+
+    fn len(&self) -> usize {
+        (self.end.column - self.start.column).max(1)
+    }
+
+    fn squiggles(&self) -> String {
+        format!(
+            "{}{}",
+            String::from_iter(std::iter::repeat_n(' ', self.start.column)),
+            String::from_iter(std::iter::repeat_n('^', self.len())),
+        )
+    }
+    fn centered(&self, text: &str) -> String {
+        let start = (self.end.column + self.start.column).saturating_sub(text.len()) / 2;
+        format!(
+            "{}{}",
+            String::from_iter(std::iter::repeat_n(' ', start)),
+            text
+        )
+    }
+}
+impl PartialOrd for Span {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Span {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self.start.cmp(&other.start) {
+            Ordering::Equal => self.end.cmp(&other.end),
+            ord => ord,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +55,19 @@ pub struct Position {
 impl Position {
     const fn new(line: usize, column: usize) -> Self {
         Self { line, column }
+    }
+}
+impl PartialOrd for Position {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Position {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self.line.cmp(&other.line) {
+            Ordering::Equal => self.column.cmp(&other.column),
+            ord => ord,
+        }
     }
 }
 
@@ -63,6 +111,10 @@ impl<T> Loc<T> {
 
     pub fn value(self) -> T {
         self.value
+    }
+
+    pub fn span(&self) -> Span {
+        self.span
     }
 }
 impl<T> Deref for Loc<T> {
@@ -126,4 +178,114 @@ impl Layout {
             Loc { value: line, span }
         })
     }
+
+    pub fn line(&self, line_number: usize) -> &str {
+        &self.source[self.lines[line_number]]
+    }
+
+    pub fn print_diagnostic_error<T: ToString>(&self, error: &Loc<T>) {
+        self.print_error_at(error.deref(), error.span());
+    }
+
+    pub fn print_error_at<T: ToString>(&self, error: &T, span: Span) {
+        self.print_error_at_spans(error, std::iter::once(span));
+    }
+
+    pub fn print_error_at_spans<T: ToString>(&self, error: &T, span: impl Iterator<Item = Span>) {
+        self.print_diagnostic(DiagnosticKind::Error, &error.to_string(), span);
+    }
+
+    fn print_diagnostic(&self, kind: DiagnosticKind, msg: &str, spans: impl Iterator<Item = Span>) {
+        kind.print();
+        println!(" {}", msg.bold());
+        // println!(
+        //     "{}{} read from std out",
+        //     String::from_iter(std::iter::repeat_n(' ', line_number_len,)),
+        //     "-->".bright_cyan(),
+        // );
+
+        let mut spans: Vec<_> = spans.collect();
+        spans.sort();
+        if spans.is_empty() {
+            println!();
+            return;
+        }
+
+        let max_line_number = max_line_number(&spans);
+        let line_number_len = (max_line_number + 1).to_string().len().max(2);
+        self.print_line(line_number_len, None);
+        let mut prev_line = None;
+        for line in spans.chunk_by(|a, b| a.start.line == b.start.line) {
+            let line_number = line[0].start.line;
+            if let Some(prev) = prev_line {
+                match line_number - prev {
+                    0 | 1 => (),
+                    2 => self.print_line(line_number_len, Some(prev + 1)),
+                    _ => Self::print_ellipses(line_number_len),
+                }
+            }
+            prev_line = Some(line_number);
+            self.print_line(line_number_len, Some(line_number));
+
+            Self::print_line_start(line_number_len, None);
+            kind.print_color(&squiggles(line));
+        }
+        println!("\n");
+    }
+    fn print_line(&self, line_number_len: usize, line_number: Option<usize>) {
+        let content = line_number
+            .and_then(|n| (n < self.lines.len()).then_some(self.line(n)))
+            .unwrap_or_default();
+        Self::print_line_start(line_number_len, line_number);
+        println!("{content}");
+    }
+    fn print_line_start(line_number_len: usize, line_number: Option<usize>) {
+        let line_number = line_number.map(|n| n.to_string()).unwrap_or_default();
+        let start_padding = String::from_iter(std::iter::repeat_n(
+            ' ',
+            line_number_len - line_number.len(),
+        ));
+        print!(
+            "{start_padding}{} {} ",
+            line_number.bright_cyan(),
+            "|".bright_cyan(),
+        );
+    }
+    fn print_ellipses(line_number_len: usize) {
+        let start_padding = String::from_iter(std::iter::repeat_n(' ', line_number_len - 2));
+        println!("{}{}", start_padding, "...".bright_cyan());
+    }
+}
+
+enum DiagnosticKind {
+    Error,
+    Warning,
+}
+impl DiagnosticKind {
+    fn print(&self) {
+        match self {
+            DiagnosticKind::Error => self.print_color("error:"),
+            DiagnosticKind::Warning => self.print_color("warning:"),
+        }
+    }
+    fn print_color(&self, text: &str) {
+        match self {
+            DiagnosticKind::Error => print!("{}", text.red().bold()),
+            DiagnosticKind::Warning => print!("{}", text.yellow().bold()),
+        }
+    }
+}
+
+fn max_line_number(spans: &[Span]) -> usize {
+    spans.iter().map(|s| s.start.line).max().unwrap()
+}
+fn squiggles(spans: &[Span]) -> String {
+    let mut squiggles = String::new();
+    let mut offset = 0;
+    for s in spans {
+        let s = s.squiggles();
+        squiggles.push_str(&s[offset..]);
+        offset = s.len();
+    }
+    squiggles
 }

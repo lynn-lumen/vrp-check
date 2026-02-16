@@ -11,7 +11,7 @@ use bevy::ecs::resource::Resource;
 
 use crate::{
     cli::SolverArgs,
-    solution::{ParseSolutionError, Solution, SolutionCheck},
+    solution::{ParseSolutionError, Solution, Solution2, SolutionCheck},
     vrp::Vrp,
 };
 
@@ -67,7 +67,7 @@ impl ChildProcessWatcher {
                         if out.trim().is_empty() {
                             let mut buffer = String::new();
                             std::mem::swap(&mut self.buffer, &mut buffer);
-
+                            Solution2::parse(buffer.clone(), vrp).print_diagnostics();
                             let solution = Solution::from_serialized(buffer).map(|s| {
                                 let check = vrp.comment_solution(&s);
                                 (s, check)
@@ -125,6 +125,22 @@ fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Er
         .spawn()?;
     let mut std_out = child.stdout.take().unwrap();
     thread::spawn(move || {
+        let _ = sender.send(ChildProcessEvent::StdOut(String::from(
+            r"OBJECTIVE 5
+ROUTEA 1 2 3a 4 1
+ROUTE 1 2 3a 4 1 abc
+1 7 9 32 1
+        ",
+        )));
+        let _ = sender.send(ChildProcessEvent::StdOut(String::new()));
+        let _ = sender.send(ChildProcessEvent::StdOut(String::from(
+            r"OBJECTIVE 5
+ROUTE 1 1 2 3 4 1
+ROUTE 2 2 3 4 1 19000000
+ROUTE 3 1 700000 7 9 32 1
+        ",
+        )));
+        let _ = sender.send(ChildProcessEvent::StdOut(String::new()));
         let mut string_buffer = String::new();
         let mut bytes_buffer = [0u8; 1024];
         loop {

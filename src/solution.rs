@@ -5,8 +5,13 @@ use std::{
 };
 
 use bevy::{platform::collections::HashSet, reflect::Reflect};
+use thiserror::Error;
 
-use crate::parse::{Layout, Loc};
+use crate::{
+    check::SolutionDiagnostics,
+    parse::{Layout, Loc},
+    vrp::Vrp,
+};
 
 #[derive(Debug, Clone, Default, Reflect)]
 pub struct Solution {
@@ -95,19 +100,6 @@ fn parse_objective(objective: Option<&str>) -> Result<u64, ParseSolutionError> {
     Ok(objective)
 }
 
-#[derive(Debug, Clone)]
-pub enum ParseSolutionError {
-    MissingObjective,
-    MissingObjectiveValue,
-    ParseObjective(ParseIntError),
-
-    MissingRouteId,
-    ParseRouteId(ParseIntError),
-    ParseRouteStop(ParseIntError),
-
-    UnexpectedToken(String, &'static str),
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct SolutionCheck {
     /// If this value is Some, the objective given by the solution is different from the one computed here.
@@ -159,12 +151,12 @@ impl Display for State {
     }
 }
 
-struct Solution2 {
+pub struct Solution2 {
     source_layout: Layout,
     content: SolutionContent,
 }
 impl Solution2 {
-    pub fn parse(source: String) -> Self {
+    pub fn parse(source: String, vrp: &Vrp) -> Self {
         let layout = Layout::new(source);
         let mut lines = layout.lines();
 
@@ -178,6 +170,9 @@ impl Solution2 {
         };
         let mut routes = vec![];
         for line in lines {
+            if line.trim().is_empty() {
+                break;
+            }
             match route(line) {
                 Ok(route) => routes.push(route),
                 Err(err) => errors.extend_from_slice(&err),
@@ -187,8 +182,10 @@ impl Solution2 {
         Solution2 {
             source_layout: layout,
             content: if errors.is_empty() {
+                let objective = objective.unwrap();
                 SolutionContent::Parsed {
-                    objective: objective.unwrap(),
+                    diagnostics: SolutionDiagnostics::diagnose(&objective, &routes, vrp),
+                    objective,
                     routes,
                 }
             } else {
@@ -196,19 +193,33 @@ impl Solution2 {
             },
         }
     }
+
+    pub fn print_diagnostics(&self) {
+        match &self.content {
+            SolutionContent::Parsed { diagnostics, .. } => {
+                diagnostics.print(&self.source_layout);
+            }
+            SolutionContent::Unparsable { errors } => {
+                for err in errors {
+                    self.source_layout.print_diagnostic_error(err);
+                }
+            }
+        }
+    }
 }
 enum SolutionContent {
     Parsed {
         objective: Loc<u64>,
         routes: Vec<Loc<Route2>>,
+        diagnostics: SolutionDiagnostics,
     },
     Unparsable {
         errors: Vec<Loc<ParseSolutionError>>,
     },
 }
-struct Route2 {
-    id: Loc<u32>,
-    indices: Vec<Loc<u32>>,
+pub struct Route2 {
+    pub id: Loc<u32>,
+    pub indices: Vec<Loc<u32>>,
 }
 
 fn route(source: Loc<&str>) -> Result<Loc<Route2>, Vec<Loc<ParseSolutionError>>> {
@@ -294,4 +305,24 @@ fn split_errors<T, E>(values: Vec<Result<T, E>>) -> (Vec<T>, Vec<E>) {
         }
     }
     (vs, es)
+}
+
+#[derive(Debug, Clone, Error)]
+pub enum ParseSolutionError {
+    #[error("The solution did not specify an objective.")]
+    MissingObjective,
+    #[error("An objective was declared but no value was given.")]
+    MissingObjectiveValue,
+    #[error("The objective could not be parsed: {0}")]
+    ParseObjective(ParseIntError),
+
+    #[error("A route was declared but no id was provided")]
+    MissingRouteId,
+    #[error("The route id could not be parsed: {0}")]
+    ParseRouteId(ParseIntError),
+    #[error("An index of a route could not be parsed: {0}")]
+    ParseRouteStop(ParseIntError),
+
+    #[error("The token '{0}' is not expected here. {1} was expected.")]
+    UnexpectedToken(String, &'static str),
 }

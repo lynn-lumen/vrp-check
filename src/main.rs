@@ -3,6 +3,7 @@
 #![feature(iter_intersperse)]
 #![feature(substr_range)]
 #![feature(new_range_api)]
+#![feature(btree_set_entry)]
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -16,6 +17,7 @@ use crate::{
 };
 
 mod app;
+mod check;
 mod child;
 mod cli;
 mod parse;
