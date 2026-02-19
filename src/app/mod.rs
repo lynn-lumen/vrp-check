@@ -44,7 +44,7 @@ impl Solutions {
         }
     }
     pub fn add(&mut self, solution: Solution) {
-        solution.print_diagnostics();
+        solution.print_diagnostics().unwrap();
         if let Some(obj) = solution.objective()
             && solution.state().is_ok()
         {

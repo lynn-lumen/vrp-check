@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io::Write};
 
 use crate::{
-    parse::{Loc, SourceLayout, Span},
-    solution::{Route, SolutionState},
+    parse::{Loc, Severity, SourceLayout, Span},
+    solution::{ParseSolutionError, Route, SolutionState},
     vrp::{EdgeWeightType, NodeCoord, Vrp},
 };
 
@@ -10,6 +10,10 @@ use crate::{
 struct IncorrectObjective {
     proposed: Loc<u64>,
     calculated: u64,
+}
+#[derive(Debug, Clone, Copy)]
+struct EmptyRoute {
+    indices_span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -65,7 +69,7 @@ pub struct SolutionDiagnostics {
 
     // Warnings
     /// Routes that do not include any nodes beside the depot are probably unintentional.
-    empty_routes: BTreeMap<u32, Span>,
+    empty_routes: BTreeMap<u32, EmptyRoute>,
 }
 impl SolutionDiagnostics {
     pub fn diagnose(objective: &Loc<u64>, routes: &[Loc<Route>], vrp: &Vrp) -> Self {
@@ -81,11 +85,16 @@ impl SolutionDiagnostics {
         }
     }
 
-    fn empty_routes(routes: &[Loc<Route>], vrp: &Vrp) -> BTreeMap<u32, Span> {
+    fn empty_routes(routes: &[Loc<Route>], vrp: &Vrp) -> BTreeMap<u32, EmptyRoute> {
         let mut empty_routes = BTreeMap::new();
         for r in routes {
             if r.indices.iter().all(|i| **i == vrp.depot) {
-                empty_routes.insert(*r.id, r.indices_span());
+                empty_routes.insert(
+                    *r.id,
+                    EmptyRoute {
+                        indices_span: r.indices_span(),
+                    },
+                );
             }
         }
         empty_routes
@@ -152,33 +161,6 @@ impl SolutionDiagnostics {
     }
 }
 impl SolutionDiagnostics {
-    pub fn print(&self, layout: &SourceLayout) {
-        if let Some(objective) = self.objective {
-            layout.print_error_at(
-                &format!(
-                    "The given objective `{}` is incorrect. The objective should be `{}`",
-                    *objective.proposed, objective.calculated
-                ),
-                objective.proposed.span(),
-            );
-        }
-        for (route_id, issues) in &self.unknown_nodes {
-            layout.print_error_at_spans(&format!("Route `{route_id}` contains {} unknown nodes, i.e. nodes that are not defined on the problem instance.", issues.issue_spans.len()), issues.issue_spans.iter().copied());
-        }
-        for (route_id, route) in &self.non_looping_routes {
-            layout.print_error_at_spans(
-                &format!("Route `{route_id}` {} at the depot.", route.problems()),
-                route.spans().into_iter(),
-            );
-        }
-        for (route_id, span) in &self.empty_routes {
-            layout.print_warning_at(
-                &format!("Route `{route_id}` does not visit any nodes (besides the depot)."),
-                *span,
-            );
-        }
-    }
-
     pub fn state(&self) -> SolutionState {
         if self.objective.is_none()
             && self.non_looping_routes.is_empty()
@@ -188,6 +170,51 @@ impl SolutionDiagnostics {
         } else {
             SolutionState::Invalid
         }
+    }
+
+    pub fn iter<'a>(&'a self) -> impl Iterator<Item = Diagnostic<'a>> {
+        self.objective
+            .iter()
+            .map(Diagnostic::from)
+            .chain(self.unknown_nodes.iter().map(Diagnostic::from))
+            .chain(self.non_looping_routes.iter().map(Diagnostic::from))
+            .chain(self.empty_routes.iter().map(Diagnostic::from))
+    }
+
+    pub fn iter_batched<'a>(
+        &'a self,
+        batch_size: Option<usize>,
+    ) -> impl Iterator<Item = BatchedDiagnostic<'a>> {
+        let batch_size = batch_size.unwrap_or(usize::MAX);
+        macro_rules! batch_list {
+            ($field:ident, $kind:expr) => {
+                let $field = (!self.$field.is_empty()).then(|| BatchedDiagnostic {
+                    items: Box::new(
+                        self.$field
+                            .iter()
+                            .take(batch_size)
+                            .map(InnerDiagnostic::from),
+                    ),
+                    kind: $kind,
+                    total: self.$field.len(),
+                });
+            };
+        }
+
+        let objective = self.objective.as_ref().map(|o| BatchedDiagnostic {
+            items: Box::new(std::iter::once(InnerDiagnostic::from(o))),
+            kind: DiagnosticKind::IncorrectObjective,
+            total: 1,
+        });
+        batch_list!(unknown_nodes, DiagnosticKind::UnknownNodesInRoute);
+        batch_list!(non_looping_routes, DiagnosticKind::NonLoopingRoute);
+        batch_list!(empty_routes, DiagnosticKind::EmptyRoute);
+
+        objective
+            .into_iter()
+            .chain(unknown_nodes)
+            .chain(non_looping_routes)
+            .chain(empty_routes)
     }
 }
 
@@ -205,4 +232,196 @@ fn dist_man_2d(a: &NodeCoord, b: &NodeCoord) -> u64 {
     let dx = a.x.abs_diff(b.x);
     let dy = a.y.abs_diff(b.y);
     (dx + dy) as u64
+}
+
+enum DiagnosticKind {
+    ParseError,
+    IncorrectObjective,
+    UnknownNodesInRoute,
+    NonLoopingRoute,
+    EmptyRoute,
+}
+impl DiagnosticKind {
+    pub fn summary(&self, count: usize) -> String {
+        match self {
+            DiagnosticKind::ParseError => {
+                format!("The solution could not be parsed due to {count} errors.")
+            }
+            DiagnosticKind::IncorrectObjective => String::new(),
+            DiagnosticKind::UnknownNodesInRoute => format!(
+                "{count} routes contain unknown nodes; i.e. nodes that are not defined on the problem instance."
+            ),
+            DiagnosticKind::NonLoopingRoute => {
+                format!("{count} routes do not form a loop starting and ending at the depot.")
+            }
+            DiagnosticKind::EmptyRoute => {
+                format!("{count} routes do not visit any nodes besides the depot.")
+            }
+        }
+    }
+    pub fn severity(&self) -> Severity {
+        match self {
+            Self::ParseError => Severity::Error,
+
+            Self::IncorrectObjective => Severity::Error,
+            Self::UnknownNodesInRoute => Severity::Error,
+            Self::NonLoopingRoute => Severity::Error,
+
+            Self::EmptyRoute => Severity::Warning,
+        }
+    }
+}
+pub struct Diagnostic<'a> {
+    inner: InnerDiagnostic<'a>,
+}
+impl<'a, T: Into<InnerDiagnostic<'a>>> From<T> for Diagnostic<'a> {
+    fn from(value: T) -> Self {
+        Self {
+            inner: value.into(),
+        }
+    }
+}
+impl Diagnostic<'_> {
+    pub fn message(&self) -> String {
+        self.inner.message()
+    }
+
+    pub fn severity(&self) -> Severity {
+        self.inner.severity()
+    }
+    pub fn write_source(&self, writer: impl Write, source: &SourceLayout) -> std::io::Result<()> {
+        self.inner.write_source(writer, source, self.severity())
+    }
+}
+enum InnerDiagnostic<'a> {
+    // Parsing Errors
+    ParseError(&'a Loc<ParseSolutionError>),
+
+    // Errors
+    IncorrectObjective(&'a IncorrectObjective),
+    UnknownNodesInRoute {
+        route_id: &'a u32,
+        issues: &'a IssuesWithinRoute,
+    },
+    NonLoopingRoute {
+        route_id: &'a u32,
+        issues: &'a NonLoopingRoute,
+    },
+
+    // Warning
+    EmptyRoute {
+        route_id: &'a u32,
+        issue: &'a EmptyRoute,
+    },
+}
+impl InnerDiagnostic<'_> {
+    pub fn kind(&self) -> DiagnosticKind {
+        match self {
+            InnerDiagnostic::ParseError(_) => DiagnosticKind::ParseError,
+
+            InnerDiagnostic::IncorrectObjective(_) => DiagnosticKind::IncorrectObjective,
+            InnerDiagnostic::UnknownNodesInRoute { .. } => DiagnosticKind::UnknownNodesInRoute,
+            InnerDiagnostic::NonLoopingRoute { .. } => DiagnosticKind::NonLoopingRoute,
+
+            InnerDiagnostic::EmptyRoute { .. } => DiagnosticKind::EmptyRoute,
+        }
+    }
+    pub fn severity(&self) -> Severity {
+        self.kind().severity()
+    }
+    pub fn message(&self) -> String {
+        match self {
+            InnerDiagnostic::ParseError(e) => e.to_string(),
+            InnerDiagnostic::IncorrectObjective(objective) => format!(
+                "The given objective `{}` is incorrect. The objective should be `{}`",
+                *objective.proposed, objective.calculated
+            ),
+            InnerDiagnostic::UnknownNodesInRoute { route_id, issues } => format!(
+                "Route `{route_id}` contains {} unknown nodes, i.e. nodes that are not defined on the problem instance.",
+                issues.issue_spans.len()
+            ),
+            InnerDiagnostic::NonLoopingRoute { route_id, issues } => {
+                format!("Route `{route_id}` {} at the depot.", issues.problems())
+            }
+            InnerDiagnostic::EmptyRoute { route_id, .. } => {
+                format!("Route `{route_id}` does not visit any nodes (besides the depot).")
+            }
+        }
+    }
+    pub fn write_source(
+        &self,
+        writer: impl Write,
+        source: &SourceLayout,
+        severity: Severity,
+    ) -> std::io::Result<()> {
+        match self {
+            InnerDiagnostic::ParseError(e) => {
+                source.write_diagnostic_at(writer, severity, &self.message(), e.span())
+            }
+            InnerDiagnostic::IncorrectObjective(objective) => source.write_diagnostic_at(
+                writer,
+                severity,
+                &self.message(),
+                objective.proposed.span(),
+            ),
+            InnerDiagnostic::UnknownNodesInRoute { issues, .. } => source
+                .write_diagnostic_at_spans(
+                    writer,
+                    severity,
+                    &self.message(),
+                    issues.issue_spans.iter().copied(),
+                ),
+            InnerDiagnostic::NonLoopingRoute { issues, .. } => source.write_diagnostic_at_spans(
+                writer,
+                severity,
+                &self.message(),
+                issues.spans().iter().copied(),
+            ),
+            InnerDiagnostic::EmptyRoute { issue, .. } => {
+                source.write_diagnostic_at(writer, severity, &self.message(), issue.indices_span)
+            }
+        }
+    }
+}
+impl<'a> From<&'a Loc<ParseSolutionError>> for InnerDiagnostic<'a> {
+    fn from(value: &'a Loc<ParseSolutionError>) -> Self {
+        Self::ParseError(value)
+    }
+}
+impl<'a> From<&'a IncorrectObjective> for InnerDiagnostic<'a> {
+    fn from(value: &'a IncorrectObjective) -> Self {
+        Self::IncorrectObjective(value)
+    }
+}
+impl<'a> From<(&'a u32, &'a IssuesWithinRoute)> for InnerDiagnostic<'a> {
+    fn from((route_id, issues): (&'a u32, &'a IssuesWithinRoute)) -> Self {
+        Self::UnknownNodesInRoute { route_id, issues }
+    }
+}
+impl<'a> From<(&'a u32, &'a NonLoopingRoute)> for InnerDiagnostic<'a> {
+    fn from((route_id, issues): (&'a u32, &'a NonLoopingRoute)) -> Self {
+        Self::NonLoopingRoute { route_id, issues }
+    }
+}
+impl<'a> From<(&'a u32, &'a EmptyRoute)> for InnerDiagnostic<'a> {
+    fn from((route_id, issue): (&'a u32, &'a EmptyRoute)) -> Self {
+        Self::EmptyRoute { route_id, issue }
+    }
+}
+pub struct BatchedDiagnostic<'a> {
+    pub total: usize,
+    kind: DiagnosticKind,
+    items: Box<dyn Iterator<Item = InnerDiagnostic<'a>> + 'a>,
+}
+impl<'a> BatchedDiagnostic<'a> {
+    pub fn summary(&self) -> String {
+        self.kind.summary(self.total)
+    }
+
+    pub fn severity(&self) -> Severity {
+        self.kind.severity()
+    }
+    pub fn diagnostics(self) -> impl Iterator<Item = Diagnostic<'a>> {
+        self.items.map(Diagnostic::from)
+    }
 }

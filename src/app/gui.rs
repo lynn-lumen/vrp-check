@@ -8,14 +8,13 @@ use bevy_egui::{
     },
     prelude::*,
 };
-use bevy_inspector_egui::{DefaultInspectorConfigPlugin, reflect_inspector::ui_for_value_readonly};
 use egui_plot::{Bar, BarChart, HLine, Plot, PlotPoint};
 
 use crate::{
     app::{Selection, Solutions, theme::Theme},
     check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
-    parse::Loc,
+    parse::{Loc, Severity},
     solution::{ParseSolutionError, Route, Solution, SolutionContent, SolutionState},
     vrp::Vrp,
 };
@@ -23,8 +22,7 @@ use crate::{
 pub struct GuiPlugin;
 impl Plugin for GuiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((EguiPlugin::default(), DefaultInspectorConfigPlugin))
-            .add_systems(EguiPrimaryContextPass, draw_egui);
+        app.add_systems(EguiPrimaryContextPass, draw_egui);
     }
 }
 
@@ -34,7 +32,6 @@ fn draw_egui(
     vrp: Res<Vrp>,
     solutions: Res<Solutions>,
     selection: Option<Res<Selection>>,
-    type_registry: Res<AppTypeRegistry>,
     process: NonSend<ChildProcessWatcher>,
     theme: Res<Theme>,
 ) -> Result {
@@ -59,7 +56,7 @@ fn draw_egui(
                                 .iter()
                                 .find(|n| n.kunden_nummer == *id)
                                 .unwrap();
-                            ui_for_value_readonly(node, ui, &type_registry.0.read());
+                            // ui_for_value_readonly(node, ui, &type_registry.0.read()); // TODO without bevy-inspector-egui
                         }
                     }
                 }
@@ -171,19 +168,19 @@ fn color_to_egui(color: Color) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
 }
 
-fn show_error_box<R>(ui: &mut Ui, content: impl Fn(&mut Ui) -> R, theme: &Theme) {
+fn show_error_box<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R, theme: &Theme) {
     let img = Image::new(egui::include_image!("../../assets/error.png"))
         .tint(color_to_egui(theme.state_color(&SolutionState::Invalid)))
         .max_size(egui::Vec2::new(20.0, 20.0));
     show_msg_box(ui, img, content);
 }
-fn show_warning_box<R>(ui: &mut Ui, content: impl Fn(&mut Ui) -> R, theme: &Theme) {
+fn show_warning_box<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R, theme: &Theme) {
     let img = Image::new(egui::include_image!("../../assets/warning.png"))
         .tint(color_to_egui(theme.state_color(&SolutionState::Warned)))
         .max_size(egui::Vec2::new(20.0, 20.0));
     show_msg_box(ui, img, content);
 }
-fn show_msg_box<R>(ui: &mut Ui, img: Image<'_>, content: impl Fn(&mut Ui) -> R) {
+fn show_msg_box<R>(ui: &mut Ui, img: Image<'_>, content: impl FnOnce(&mut Ui) -> R) {
     ui.horizontal_top(|ui| {
         ui.add(img);
         ui.vertical(content);
@@ -264,6 +261,7 @@ fn parsed_solution(
     ui: &mut Ui,
     theme: &Theme,
 ) {
+    solution_diagnostics(diagnostics, 20, ui, theme);
     egui::Grid::new("solution-data")
         .num_columns(2)
         .show(ui, |ui| {
@@ -303,6 +301,26 @@ fn parsed_solution(
             });
             ui.end_row();
         });
+}
+fn solution_diagnostics(
+    diagnostics: &SolutionDiagnostics,
+    max_per_kind: usize,
+    ui: &mut Ui,
+    theme: &Theme,
+) {
+    for e in diagnostics.iter_batched(Some(max_per_kind)) {
+        let severity = e.severity();
+        let ui_content = |ui: &mut Ui| {
+            ui.label(e.summary());
+            for e in e.diagnostics() {
+                ui.label(e.message());
+            }
+        };
+        match severity {
+            Severity::Error => show_error_box(ui, ui_content, theme),
+            Severity::Warning => show_warning_box(ui, ui_content, theme),
+        }
+    }
 }
 fn solution_parse_errors(errors: &[Loc<ParseSolutionError>], ui: &mut Ui, theme: &Theme) {
     for err in errors {

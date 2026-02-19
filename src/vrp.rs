@@ -1,4 +1,3 @@
-use bevy_inspector_egui::InspectorOptions;
 use std::{
     collections::HashMap,
     convert::Infallible,
@@ -71,7 +70,7 @@ pub struct VrpMetadata {
     pub name: String,
     pub comment: String,
 }
-#[derive(Debug, Clone, Copy, Reflect, InspectorOptions)]
+#[derive(Debug, Clone, Copy, Reflect)]
 pub struct NodeCoord {
     pub kunden_nummer: u32,
     pub x: u32,

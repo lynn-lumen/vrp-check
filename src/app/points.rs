@@ -1,5 +1,5 @@
 use bevy::{math::bounding::Aabb2d, platform::collections::HashMap, prelude::*};
-use bevy_egui::input::EguiWantsInput;
+use bevy_egui::{EguiPlugin, input::EguiWantsInput};
 
 use crate::{
     app::{EntityMap, Selection, theme::Theme},
@@ -9,18 +9,19 @@ use crate::{
 pub struct PointsPlugin;
 impl Plugin for PointsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (
-                send_state_changed_redraw_events,
-                send_theme_changed_redraw_events.run_if(resource_changed::<Theme>),
-                spawn_points.run_if(resource_changed::<Vrp>),
-            ),
-        )
-        .add_observer(observe_hover_start)
-        .add_observer(observe_hover_end)
-        .add_observer(observe_click)
-        .add_observer(observe_redraw);
+        app.add_plugins(EguiPlugin::default())
+            .add_systems(
+                Update,
+                (
+                    send_state_changed_redraw_events,
+                    send_theme_changed_redraw_events.run_if(resource_changed::<Theme>),
+                    spawn_points.run_if(resource_changed::<Vrp>),
+                ),
+            )
+            .add_observer(observe_hover_start)
+            .add_observer(observe_hover_end)
+            .add_observer(observe_click)
+            .add_observer(observe_redraw);
     }
 }
 

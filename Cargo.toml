@@ -4,24 +4,24 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+# GUI
 bevy = { version = "0.18", default-features = false, features = [
 	"default_app",
 	"default_platform",
 	"2d_bevy_render",
-	"picking",
-	"scene",
+	"bevy_picking",
+	"sprite_picking",
 ] }
 bevy_egui = "0.39.1"
 egui_plot = "0.34.0"
 egui_extras = { version = "0.33.3", features = ["image"] }
-bevy-inspector-egui = "0.36.0"
+# bevy-inspector-egui = "0.36.0"
 bevy_pancam = { version = "0.20.0", features = ["bevy_egui_0_39"] }
 dark-light = "2.0.0"
 
-thiserror = "2.0.18"
-
+# CLI
 clap = { version = "4.5.58", features = ["derive"] }
 owo-colors = "4.2.3"
 
-nom = "8.0.0"
-nom_locate = "5.0.0"
+# Util
+thiserror = "2.0.18"

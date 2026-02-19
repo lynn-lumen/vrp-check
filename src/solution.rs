@@ -2,7 +2,7 @@ use std::{fmt::Display, num::ParseIntError};
 use thiserror::Error;
 
 use crate::{
-    check::SolutionDiagnostics,
+    check::{Diagnostic, SolutionDiagnostics},
     parse::{Loc, SourceLayout, Span},
     vrp::Vrp,
 };
@@ -88,17 +88,32 @@ impl Solution {
         }
     }
 
-    pub fn print_diagnostics(&self) {
-        match &self.content {
-            SolutionContent::Parsed { diagnostics, .. } => {
-                diagnostics.print(&self.source_layout);
-            }
-            SolutionContent::Unparsable { errors } => {
-                for err in errors {
-                    self.source_layout.print_diagnostic_error(err);
-                }
-            }
+    pub fn print_diagnostics(&self) -> std::io::Result<()> {
+        for d in self.iter_diagnostics() {
+            d.write_source(std::io::stdout(), &self.source_layout)?;
         }
+        Ok(())
+    }
+    pub fn iter_diagnostics<'a>(&'a self) -> impl Iterator<Item = Diagnostic<'a>> {
+        std::iter::empty()
+            .chain(
+                if let SolutionContent::Parsed { diagnostics, .. } = &self.content {
+                    Some(diagnostics.iter())
+                } else {
+                    None
+                }
+                .into_iter()
+                .flatten(),
+            )
+            .chain(
+                if let SolutionContent::Unparsable { errors } = &self.content {
+                    Some(errors.iter().map(Diagnostic::from))
+                } else {
+                    None
+                }
+                .into_iter()
+                .flatten(),
+            )
     }
 }
 
