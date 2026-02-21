@@ -8,7 +8,7 @@ use std::{
 };
 use thiserror::Error;
 
-use bevy::{ecs::resource::Resource, reflect::Reflect};
+use bevy::{ecs::resource::Resource, math::Vec2, reflect::Reflect};
 
 #[derive(Debug, Clone, Resource)]
 pub struct Vrp {
@@ -19,6 +19,7 @@ impl Vrp {
     pub fn from_serialized(ser: String) -> Result<Self, VrpParseError> {
         let file = parse_vrp(ser)?;
         let mut node_coords = Vec::with_capacity(file.node_coords.len());
+        let mut kunden_nummer_coords = HashMap::with_capacity(file.node_coords.len());
         for n in file.node_coords {
             let demand = file
                 .demand
@@ -31,6 +32,7 @@ impl Vrp {
                 y: n.y,
                 demand,
             });
+            kunden_nummer_coords.insert(n.kunden_nummer, Vec2::new(n.x as f32, n.y as f32));
         }
         Ok(Self {
             meta: VrpMetadata {
@@ -42,8 +44,17 @@ impl Vrp {
                 node_coords,
                 depot: file.depot,
                 capacity: file.capacity,
+
+                kunden_nummer_coords,
             },
         })
+    }
+
+    pub fn node_coord(&self, kunden_nummer: u32) -> Vec2 {
+        self.kunden_nummer_coords
+            .get(&kunden_nummer)
+            .copied()
+            .unwrap_or(Vec2::NAN)
     }
 }
 impl Deref for Vrp {
@@ -64,6 +75,8 @@ pub struct VrpInstance {
     pub node_coords: Vec<NodeCoord>,
     pub depot: u32,
     pub capacity: u32,
+
+    kunden_nummer_coords: HashMap<u32, Vec2>,
 }
 #[derive(Debug, Clone)]
 pub struct VrpMetadata {

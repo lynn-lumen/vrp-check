@@ -58,21 +58,21 @@ impl ChildProcessWatcher {
                 match event {
                     ChildProcessEvent::StdOut(out) => {
                         if out.trim().is_empty() {
-                            let mut buffer = String::new();
-                            std::mem::swap(&mut self.buffer, &mut buffer);
-                            // let solution = Solution::from_serialized(buffer).map(|s| {
-                            //     let check = vrp.comment_solution(&s);
-                            //     (s, check)
-                            // });
-
-                            pending.push(Solution::parse(buffer.clone(), vrp));
+                            pending.push(Solution::parse(self.buffer.clone(), vrp));
+                            self.buffer.clear();
                         } else {
                             self.buffer.push_str(&out);
                             self.buffer.push('\n');
                         }
                     }
                     ChildProcessEvent::Error(err) => eprintln!("Internal error: {err}"),
-                    ChildProcessEvent::Exit(exit_status) => self.exit_status = Some(exit_status),
+                    ChildProcessEvent::Exit(exit_status) => {
+                        self.exit_status = Some(exit_status);
+                        if !self.buffer.trim().is_empty() {
+                            pending.push(Solution::parse(self.buffer.clone(), vrp));
+                            self.buffer.clear();
+                        }
+                    }
                 }
             }
         };
@@ -118,23 +118,6 @@ fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Er
         .spawn()?;
     let mut std_out = child.stdout.take().unwrap();
     thread::spawn(move || {
-        let _ = sender.send(ChildProcessEvent::StdOut(String::from(
-            r"OBJECTIVE 5
-ROUTEA 1 2 3a 4 1
-ROUTE 1 2 3a 4 1 abc
-1 7 9 32 1
-        ",
-        )));
-        let _ = sender.send(ChildProcessEvent::StdOut(String::new()));
-        let _ = sender.send(ChildProcessEvent::StdOut(String::from(
-            r"OBJECTIVE 5
-ROUTE 1 1 2 3 4 1
-ROUTE 10 1 1
-ROUTE 2 2 3 4 1 19000000
-ROUTE 3 1 700000 7 9 32 1
-        ",
-        )));
-        let _ = sender.send(ChildProcessEvent::StdOut(String::new()));
         let mut string_buffer = String::new();
         let mut bytes_buffer = [0u8; 1024];
         loop {
@@ -150,7 +133,9 @@ ROUTE 3 1 700000 7 9 32 1
                 }
                 Ok(n) => {
                     // n bytes read
-                    string_buffer.push_str(&String::from_utf8_lossy(&bytes_buffer[0..n]));
+                    let new_text = String::from_utf8_lossy(&bytes_buffer[0..n]);
+                    println!("{new_text}");
+                    string_buffer.push_str(&new_text);
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => {
                     // Reading would block. Ignore

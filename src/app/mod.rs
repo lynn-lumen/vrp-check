@@ -1,7 +1,13 @@
+use std::ops::Deref;
+
 use crate::{
-    app::{gui::GuiPlugin, points::PointsPlugin, theme::ThemePlugin},
+    app::{
+        gui::GuiPlugin,
+        points::PointsPlugin,
+        theme::{Theme, ThemePlugin},
+    },
     child::ChildProcessWatcher,
-    solution::{Solution, SolutionState},
+    solution::{Solution, SolutionContent, SolutionState},
     vrp::Vrp,
 };
 use bevy::{
@@ -29,6 +35,10 @@ pub fn run_app(vrp: Vrp, solutions: Solutions, process: ChildProcessWatcher) {
         .insert_non_send_resource(process)
         .add_systems(Startup, setup)
         .add_systems(PreUpdate, update_child_process)
+        .add_systems(
+            Update,
+            draw_gizmos.run_if(resource_changed::<Solutions>.or(resource_changed::<Theme>)),
+        )
         .run();
 }
 
@@ -107,7 +117,44 @@ fn update_child_process(
     mut process: NonSendMut<ChildProcessWatcher>,
     mut solutions: ResMut<Solutions>,
 ) {
-    for solution in process.read_solutions(&vrp) {
-        solutions.add(solution);
+    solutions.add_many(process.read_solutions(&vrp));
+}
+
+fn draw_gizmos(
+    mut commands: Commands,
+    mut gizmos: ResMut<Assets<GizmoAsset>>,
+    vrp: Res<Vrp>,
+    solutions: Res<Solutions>,
+    theme: Res<Theme>,
+    mut asset_id: Local<Option<Handle<GizmoAsset>>>,
+) {
+    let mut gizmo = GizmoAsset::default();
+    let Some(SolutionContent::Parsed { routes, .. }) = solutions
+        .solutions
+        .iter()
+        .rfind(|s| s.state() != SolutionState::Unparsable)
+        .map(|s| &s.content)
+    else {
+        return;
+    };
+    for r in routes {
+        for [a, b] in r.indices.array_windows() {
+            let color = if **a == vrp.depot || **b == vrp.depot {
+                theme.colors().depot_line
+            } else {
+                theme.colors().line
+            };
+            gizmo.line_2d(vrp.node_coord(**a), vrp.node_coord(**b), color);
+        }
+    }
+    if let Some(asset_id) = asset_id.deref() {
+        let _ = gizmos.insert(asset_id.id(), gizmo);
+    } else {
+        *asset_id = Some(gizmos.add(gizmo));
+        commands.spawn(Gizmo {
+            handle: asset_id.clone().unwrap(),
+            depth_bias: 1.0,
+            ..Default::default()
+        });
     }
 }
