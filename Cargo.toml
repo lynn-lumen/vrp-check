@@ -23,5 +23,9 @@ dark-light = "2.0.0"
 clap = { version = "4.5.58", features = ["derive"] }
 owo-colors = "4.2.3"
 
+#serde
+serde = { version = "1.0.228", features = ["derive"] }
+toml = "1.0.3+spec-1.1.0"
+
 # Util
 thiserror = "2.0.18"

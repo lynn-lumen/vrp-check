@@ -37,11 +37,14 @@ pub struct Solution {
 }
 impl Solution {
     pub fn parse(source: String, vrp: &Vrp) -> Self {
-        let layout = SourceLayout::new(source);
+        Self::parse_with_offset(source, vrp, 0)
+    }
+    pub fn parse_with_offset(source: String, vrp: &Vrp, line_offset: usize) -> Self {
+        let layout = SourceLayout::new_with_offset(source, line_offset);
         let mut lines = layout.lines();
 
         let mut errors = vec![];
-        let objective = match objective(lines.next()) {
+        let objective = match objective(lines.next().unwrap()) {
             Ok(obj) => Some(obj),
             Err(err) => {
                 errors.push(err);
@@ -181,41 +184,37 @@ fn route(source: Loc<&str>) -> Result<Loc<Route>, Vec<Loc<ParseSolutionError>>> 
         Err(errors)
     }
 }
-fn objective(source: Option<Loc<&str>>) -> Result<Loc<u64>, Loc<ParseSolutionError>> {
-    if let Some(source) = source {
-        let mut tokens = source.tokens();
-        let Some(token) = tokens.next() else {
-            return Err(source.replace(ParseSolutionError::MissingObjective));
-        };
-        if *token != "OBJECTIVE" {
-            return Err(token.replace(ParseSolutionError::UnexpectedToken(
-                token.to_string(),
-                "OBJECTIVE",
-            )));
-        }
+fn objective(source: Loc<&str>) -> Result<Loc<u64>, Loc<ParseSolutionError>> {
+    let mut tokens = source.tokens();
+    let Some(token) = tokens.next() else {
+        return Err(source.replace(ParseSolutionError::MissingObjective));
+    };
+    if *token != "OBJECTIVE" {
+        return Err(token.replace(ParseSolutionError::UnexpectedToken(
+            token.to_string(),
+            "OBJECTIVE",
+        )));
+    }
 
-        let objective: Loc<u64> = match tokens.next().map(|t| t.parse()) {
-            Some(Ok(objective)) => objective,
-            Some(Err(err)) => {
-                return Err(err.map(ParseSolutionError::ParseObjective));
-            }
-            None => {
-                return Err(Loc::new(
-                    ParseSolutionError::MissingObjectiveValue,
-                    source.end(),
-                ));
-            }
-        };
-        if let Some(token) = tokens.next() {
-            Err(token.replace(ParseSolutionError::UnexpectedToken(
-                token.to_string(),
-                "<no token>",
-            )))
-        } else {
-            Ok(objective)
+    let objective: Loc<u64> = match tokens.next().map(|t| t.parse()) {
+        Some(Ok(objective)) => objective,
+        Some(Err(err)) => {
+            return Err(err.map(ParseSolutionError::ParseObjective));
         }
+        None => {
+            return Err(Loc::new(
+                ParseSolutionError::MissingObjectiveValue,
+                source.end(),
+            ));
+        }
+    };
+    if let Some(token) = tokens.next() {
+        Err(token.replace(ParseSolutionError::UnexpectedToken(
+            token.to_string(),
+            "<no token>",
+        )))
     } else {
-        Err(Loc::detached(ParseSolutionError::MissingObjective))
+        Ok(objective)
     }
 }
 

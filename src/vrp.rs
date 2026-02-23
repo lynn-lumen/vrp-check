@@ -2,15 +2,16 @@ use std::{
     collections::HashMap,
     convert::Infallible,
     fmt::Display,
+    hash::{BuildHasher, Hash},
     num::ParseIntError,
     ops::{Deref, DerefMut},
     str::FromStr,
 };
 use thiserror::Error;
 
-use bevy::{ecs::resource::Resource, math::Vec2, reflect::Reflect};
+use bevy::{ecs::resource::Resource, math::Vec2, platform::hash::FixedHasher, reflect::Reflect};
 
-#[derive(Debug, Clone, Resource)]
+#[derive(Debug, Clone, Resource, Hash)]
 pub struct Vrp {
     pub instance: VrpInstance,
     pub meta: VrpMetadata,
@@ -19,7 +20,8 @@ impl Vrp {
     pub fn from_serialized(ser: String) -> Result<Self, VrpParseError> {
         let file = parse_vrp(ser)?;
         let mut node_coords = Vec::with_capacity(file.node_coords.len());
-        let mut kunden_nummer_coords = HashMap::with_capacity(file.node_coords.len());
+        let mut kunden_nummer_coords =
+            HashMap::with_capacity_and_hasher(file.node_coords.len(), FixedHasher);
         for n in file.node_coords {
             let demand = file
                 .demand
@@ -56,6 +58,10 @@ impl Vrp {
             .copied()
             .unwrap_or(Vec2::NAN)
     }
+
+    pub fn hashed_id(&self) -> u64 {
+        FixedHasher.hash_one(self)
+    }
 }
 impl Deref for Vrp {
     type Target = VrpInstance;
@@ -76,14 +82,28 @@ pub struct VrpInstance {
     pub depot: u32,
     pub capacity: u32,
 
-    kunden_nummer_coords: HashMap<u32, Vec2>,
+    kunden_nummer_coords: HashMap<u32, Vec2, FixedHasher>,
 }
-#[derive(Debug, Clone)]
+impl Hash for VrpInstance {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.edge_weight_type.hash(state);
+        self.node_coords.hash(state);
+        self.depot.hash(state);
+        self.capacity.hash(state);
+        for (k, v) in &self.kunden_nummer_coords {
+            k.hash(state);
+            v.x.to_ne_bytes().hash(state);
+            v.y.to_ne_bytes().hash(state);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Hash)]
 pub struct VrpMetadata {
     pub name: String,
     pub comment: String,
 }
-#[derive(Debug, Clone, Copy, Reflect)]
+#[derive(Debug, Clone, Copy, Hash, Reflect)]
 pub struct NodeCoord {
     pub kunden_nummer: u32,
     pub x: u32,
@@ -102,7 +122,7 @@ struct VrpFile {
     edge_weight_type: EdgeWeightType,
     capacity: u32,
     node_coords: Vec<NodeCoordFile>,
-    demand: HashMap<u32, u32>,
+    demand: HashMap<u32, u32, FixedHasher>,
     depot: u32,
 }
 
@@ -129,7 +149,7 @@ pub enum ParseVrpTypeError {
     Unknown(String),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Hash)]
 pub enum EdgeWeightType {
     Euclidian,
     Ceil,
@@ -225,7 +245,7 @@ fn parse_vrp(ser: String) -> Result<VrpFile, VrpParseError> {
     let mut edge_weight_type = None;
     let mut capacity = None;
     let mut node_coords = None;
-    let mut demand: Option<HashMap<u32, u32>> = None;
+    let mut demand: Option<HashMap<u32, u32, FixedHasher>> = None;
     let mut depot = None;
     for line in ser.lines() {
         match line.split(':').next().unwrap().trim() {
@@ -256,7 +276,10 @@ fn parse_vrp(ser: String) -> Result<VrpFile, VrpParseError> {
                     node_coords = Some(Vec::with_capacity(dimension.unwrap()));
                 };
                 if demand.is_none() {
-                    demand = Some(HashMap::with_capacity(dimension.unwrap()));
+                    demand = Some(HashMap::with_capacity_and_hasher(
+                        dimension.unwrap(),
+                        FixedHasher,
+                    ));
                 }
             }
             "EDGE_WEIGHT_TYPE" => {

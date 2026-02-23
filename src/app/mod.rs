@@ -1,6 +1,7 @@
 use std::ops::Deref;
 
 use crate::{
+    SETTINGS,
     app::{
         gui::GuiPlugin,
         points::PointsPlugin,
@@ -53,6 +54,39 @@ pub struct Solutions {
     optimum: Option<u64>,
 }
 impl Solutions {
+    pub fn from_cached(vrp: &Vrp) -> Option<Self> {
+        let vrp_hash = vrp.hashed_id();
+
+        let store_dir = SETTINGS.store_dir.as_ref()?;
+        let solutions_path = store_dir.join(format!("cache/{vrp_hash}.vrpsol"));
+        let source = std::fs::read_to_string(&solutions_path).ok()?;
+        let mut sol = Solutions::default();
+
+        let mut buffer = String::new();
+        let mut start_line = None;
+        for (i, line) in source.lines().enumerate() {
+            if line.trim().is_empty() {
+                if line.trim().is_empty() {
+                    sol.add(Solution::parse_with_offset(
+                        buffer.clone(),
+                        vrp,
+                        start_line.unwrap_or_default(),
+                    ));
+                    buffer.clear();
+                    start_line = None;
+                } else {
+                    buffer.push_str(line);
+                    buffer.push('\n');
+                    if start_line.is_none() {
+                        start_line = Some(i);
+                    }
+                }
+            }
+        }
+
+        Some(sol)
+    }
+
     pub fn add_many(&mut self, solutions: Vec<Solution>) {
         for s in solutions {
             self.add(s);

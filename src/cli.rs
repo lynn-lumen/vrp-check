@@ -1,4 +1,5 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use serde::Deserialize;
 use std::path::PathBuf;
 
 use crate::solution::SolutionState;
@@ -30,14 +31,17 @@ pub enum CommandAction {
         /// The path to the instance.
         instance: PathBuf,
         /// Toggle whether to show cached solutions
-        #[arg(long, short)]
+        #[arg(long, short, default_value = "true")]
         solutions: bool,
     },
-    /// Clear cached solutions, optionally including the best objectives.
+    /// Clear cached solutions, optionally including the best objectives or benchmarks.
     ClearCache {
         /// Also clear the best objectives achieved for each instance.
-        #[arg(long, short, default_value_t = false)]
+        #[arg(long, default_value = "false")]
         best_objectives: bool,
+        /// Also clear the benchmarks.
+        #[arg(long, default_value = "false")]
+        benchmarks: bool,
     },
 }
 
@@ -66,11 +70,24 @@ impl GuiCondition {
 
 #[derive(Debug, Clone, Args)]
 pub struct SolverArgs {
+    /// Whether to cache the solution(s) produced by the solver.
+    #[arg(long, short, default_value = "false")]
+    pub no_cache: bool,
+
     /// The solver to use. This is the program producing the solution to the given VRP-instance.
-    #[arg(long, short)]
-    pub solver: PathBuf,
+    #[arg(long, short, default_value = None)]
+    pub solver: Option<PathBuf>,
 
     /// Arguments for the solver. Anything you pass in here will be passed as is to the solver.
     #[arg(last = true)]
     pub solver_args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VrpSettings {
+    pub solver: Option<PathBuf>,
+    #[serde(default)]
+    pub solver_args: Vec<String>,
+
+    pub store_dir: Option<PathBuf>,
 }

@@ -1,6 +1,7 @@
 use std::{
     fmt::Display,
-    io::{Error, ErrorKind, Read},
+    fs::File,
+    io::{Error, ErrorKind, Read, Write},
     path::Path,
     process::{Command, ExitStatus, Stdio},
     sync::mpsc::{Receiver, channel},
@@ -9,7 +10,7 @@ use std::{
 
 use bevy::ecs::resource::Resource;
 
-use crate::{cli::SolverArgs, solution::Solution, vrp::Vrp};
+use crate::{SETTINGS, cli::SolverArgs, solution::Solution, vrp::Vrp};
 
 #[derive(Debug, Resource)]
 pub struct ChildProcessWatcher {
@@ -28,9 +29,25 @@ impl ChildProcessWatcher {
             command: None,
         }
     }
-    pub fn new_from_command(solver: SolverArgs, instance: &Path) -> Result<Self, Error> {
+    pub fn new_from_command(
+        solver: SolverArgs,
+        instance: &Path,
+        vrp_hash: u64,
+    ) -> Result<Self, Error> {
+        let cache_file = (!solver.no_cache)
+            .then(|| {
+                SETTINGS
+                    .store_dir
+                    .as_ref()
+                    .map(|d| d.join(format!("cache/{vrp_hash}.vrpsol")))
+                    .and_then(|path| {
+                        std::fs::create_dir_all(path.parent().unwrap()).ok()?;
+                        std::fs::File::create(path).ok()
+                    })
+            })
+            .flatten();
         let (command, command_str) = solver_command(solver, instance);
-        let receiver = spawn_process(command)?;
+        let receiver = spawn_process(command, cache_file)?;
         Ok(Self {
             receiver: Some(receiver),
             buffer: String::new(),
@@ -109,7 +126,10 @@ enum ChildProcessEvent {
     Error(Error),
 }
 
-fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Error> {
+fn spawn_process(
+    mut command: Command,
+    mut cache_file: Option<File>,
+) -> Result<Receiver<ChildProcessEvent>, Error> {
     let (sender, receiver) = channel();
 
     let mut child = command
@@ -133,6 +153,9 @@ fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Er
                 }
                 Ok(n) => {
                     // n bytes read
+                    if let Some(cache_file) = &mut cache_file {
+                        let _ = cache_file.write_all(&bytes_buffer[0..n]);
+                    };
                     let new_text = String::from_utf8_lossy(&bytes_buffer[0..n]);
                     print!("{new_text}");
                     string_buffer.push_str(&new_text);
@@ -179,11 +202,16 @@ fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Er
 }
 
 fn solver_command(solver: SolverArgs, instance: &Path) -> (Command, String) {
-    let mut command = Command::new(&solver.solver);
+    let Some(solver_path) = solver.solver.or_else(|| SETTINGS.solver.clone()) else {
+        eprintln!("No solver command has been specified and no command has been configured.");
+        panic!();
+    };
+
+    let mut command = Command::new(&solver_path);
     command.arg(instance).args(&solver.solver_args);
 
     let mut command_str = String::new();
-    command_str.push_str(&solver.solver.to_string_lossy());
+    command_str.push_str(&solver_path.to_string_lossy());
     command_str.push(' ');
     command_str.push_str(&instance.to_string_lossy());
     for arg in &solver.solver_args {
