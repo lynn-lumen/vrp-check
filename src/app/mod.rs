@@ -33,11 +33,16 @@ pub fn run_app(vrp: Vrp, solutions: Solutions, process: ChildProcessWatcher) {
         .insert_resource(vrp)
         .insert_resource(solutions)
         .insert_non_send_resource(process)
+        .init_resource::<VisibleSolution>()
         .add_systems(Startup, setup)
         .add_systems(PreUpdate, update_child_process)
         .add_systems(
             Update,
-            draw_gizmos.run_if(resource_changed::<Solutions>.or(resource_changed::<Theme>)),
+            draw_gizmos.run_if(
+                resource_changed::<Solutions>
+                    .or(resource_changed::<VisibleSolution>)
+                    .or(resource_changed::<Theme>),
+            ),
         )
         .run();
 }
@@ -80,6 +85,14 @@ struct EntityMap {
 enum Selection {
     Point(u32),
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Resource)]
+enum VisibleSolution {
+    #[default]
+    Latest,
+    Fixed(usize),
+}
+
 fn setup(mut commands: Commands, vrp: Res<Vrp>) {
     let mut min = UVec2::MAX;
     let mut max = UVec2::MIN;
@@ -107,7 +120,6 @@ fn setup(mut commands: Commands, vrp: Res<Vrp>) {
             max_scale: 10.0,
             ..Default::default()
         },
-        // PanCamera::default(),
         Transform::from_translation(bounds.center().extend(0.0)),
     ));
 }
@@ -124,20 +136,30 @@ fn draw_gizmos(
     mut commands: Commands,
     mut gizmos: ResMut<Assets<GizmoAsset>>,
     vrp: Res<Vrp>,
+    visible: Res<VisibleSolution>,
     solutions: Res<Solutions>,
     theme: Res<Theme>,
-    mut asset_id: Local<Option<Handle<GizmoAsset>>>,
+    mut handle: Local<Option<Handle<GizmoAsset>>>,
 ) {
     let mut gizmo = GizmoAsset::default();
-    let Some(SolutionContent::Parsed { routes, .. }) = solutions
-        .solutions
-        .iter()
-        .rfind(|s| s.state() != SolutionState::Unparsable)
-        .map(|s| &s.content)
-    else {
-        return;
+    let routes = {
+        let solution = match *visible {
+            VisibleSolution::Latest => solutions
+                .solutions
+                .iter()
+                .rfind(|s| s.state() != SolutionState::Unparsable),
+            VisibleSolution::Fixed(i) => solutions
+                .solutions
+                .get(i)
+                .filter(|s| s.state() != SolutionState::Unparsable),
+        };
+        if let Some(SolutionContent::Parsed { routes, .. }) = solution.map(|s| &s.content) {
+            Some(routes)
+        } else {
+            None
+        }
     };
-    for r in routes {
+    for r in routes.into_iter().flatten() {
         for [a, b] in r.indices.array_windows() {
             let color = if **a == vrp.depot || **b == vrp.depot {
                 theme.colors().depot_line
@@ -147,12 +169,12 @@ fn draw_gizmos(
             gizmo.line_2d(vrp.node_coord(**a), vrp.node_coord(**b), color);
         }
     }
-    if let Some(asset_id) = asset_id.deref() {
+    if let Some(asset_id) = handle.deref() {
         let _ = gizmos.insert(asset_id.id(), gizmo);
     } else {
-        *asset_id = Some(gizmos.add(gizmo));
+        *handle = Some(gizmos.add(gizmo));
         commands.spawn(Gizmo {
-            handle: asset_id.clone().unwrap(),
+            handle: handle.clone().unwrap(),
             depth_bias: 1.0,
             ..Default::default()
         });

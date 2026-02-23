@@ -134,12 +134,11 @@ fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Er
                 Ok(n) => {
                     // n bytes read
                     let new_text = String::from_utf8_lossy(&bytes_buffer[0..n]);
-                    println!("{new_text}");
+                    print!("{new_text}");
                     string_buffer.push_str(&new_text);
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => {
                     // Reading would block. Ignore
-                    // println!("child std out blocked");
                 }
                 Err(err) => {
                     // A genuine error occured.

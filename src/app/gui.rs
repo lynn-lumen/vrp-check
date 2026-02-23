@@ -3,7 +3,7 @@ use std::ops::Deref;
 use bevy::prelude::*;
 use bevy_egui::{
     egui::{
-        Align, CollapsingHeader, Color32, Image, Label, Layout, RichText, ScrollArea, Sense, Ui,
+        Align, CollapsingHeader, Color32, Image, Label, Layout, RichText, ScrollArea, Ui,
         collapsing_header::CollapsingState,
     },
     prelude::*,
@@ -11,7 +11,7 @@ use bevy_egui::{
 use egui_plot::{Bar, BarChart, HLine, Plot, PlotPoint};
 
 use crate::{
-    app::{Selection, Solutions, theme::Theme},
+    app::{Selection, Solutions, VisibleSolution, theme::Theme},
     check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
     parse::{Loc, Severity},
@@ -29,6 +29,7 @@ impl Plugin for GuiPlugin {
 #[allow(clippy::too_many_arguments)]
 fn draw_egui(
     mut contexts: EguiContexts,
+    mut visible_solution: ResMut<VisibleSolution>,
     vrp: Res<Vrp>,
     solutions: Res<Solutions>,
     selection: Option<Res<Selection>>,
@@ -46,7 +47,7 @@ fn draw_egui(
                 ui.label(format!("Edge-weight-type: {}", vrp.edge_weight_type));
                 ui.label(format!("Capacity: {}", vrp.capacity));
                 ui.separator();
-                show_solutions(ui, &solutions, &theme);
+                show_solutions(ui, &solutions, &mut visible_solution, &theme);
                 ui.separator();
                 if let Some(selection) = selection {
                     match &*selection {
@@ -99,12 +100,17 @@ fn draw_egui(
     Ok(())
 }
 
-fn show_solutions(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
+fn show_solutions(
+    ui: &mut Ui,
+    solutions: &Solutions,
+    visible: &mut VisibleSolution,
+    theme: &Theme,
+) {
     if solutions.solutions.is_empty() {
         ui.label("No solutions yet");
     } else {
         for (i, solution) in solutions.solutions.iter().enumerate() {
-            show_solution(solution, i, ui, theme);
+            show_solution(solution, i, visible, ui, theme);
         }
         show_solutions_bar_chart(ui, solutions, theme);
     }
@@ -120,8 +126,9 @@ fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
         objectives.push(100);
     }
     let min = objectives[0].min(solutions.optimum.unwrap_or(u64::MAX)) as f64 * 0.8;
-    let max =
-        objectives[objectives.len() - 1].max(solutions.optimum.unwrap_or(u64::MIN)) as f64 * 1.1;
+    let max = objectives[objectives.len() - 1].max(solutions.optimum.unwrap_or(u64::MIN)) as f64
+        * 1.1
+        + 1.0;
 
     let bars = solutions
         .solutions
@@ -187,7 +194,13 @@ fn show_msg_box<R>(ui: &mut Ui, img: Image<'_>, content: impl FnOnce(&mut Ui) ->
     });
 }
 
-pub fn show_solution(solution: &Solution, solution_number: usize, ui: &mut Ui, theme: &Theme) {
+pub fn show_solution(
+    solution: &Solution,
+    solution_number: usize,
+    visible: &mut VisibleSolution,
+    ui: &mut Ui,
+    theme: &Theme,
+) {
     let header_collapsing_id = ui.make_persistent_id(solution_number);
     let should_taggle = ui
         .memory_mut(|m| m.data.get_temp(header_collapsing_id))
@@ -203,37 +216,37 @@ pub fn show_solution(solution: &Solution, solution_number: usize, ui: &mut Ui, t
     }
     state
         .show_header(ui, |ui| {
-            let response = ui.vertical(|ui| {
+            ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("Solution {solution_number}")).strong());
-                    let image = match solution.state() {
-                        SolutionState::Valid => {
-                            egui::Image::new(egui::include_image!("../../assets/ok.png"))
-                        }
-                        SolutionState::Warned => {
-                            egui::Image::new(egui::include_image!("../../assets/warning.png"))
-                        }
-                        SolutionState::Invalid | SolutionState::Unparsable => {
-                            egui::Image::new(egui::include_image!("../../assets/error.png"))
+
+                    let mut checked = *visible == VisibleSolution::Fixed(solution_number);
+                    if ui.checkbox(&mut checked, "").clicked() {
+                        if checked {
+                            *visible = VisibleSolution::Fixed(solution_number);
+                        } else {
+                            *visible = VisibleSolution::Latest;
                         }
                     }
-                    .tint(color_to_egui(theme.state_color(&solution.state())))
-                    .max_size(egui::Vec2::new(20.0, 20.0));
-                    ui.add(image);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let image = match solution.state() {
+                            SolutionState::Valid => {
+                                egui::Image::new(egui::include_image!("../../assets/ok.png"))
+                            }
+                            SolutionState::Warned => {
+                                egui::Image::new(egui::include_image!("../../assets/warning.png"))
+                            }
+                            SolutionState::Invalid | SolutionState::Unparsable => {
+                                egui::Image::new(egui::include_image!("../../assets/error.png"))
+                            }
+                        }
+                        .tint(color_to_egui(theme.state_color(&solution.state())))
+                        .max_size(egui::Vec2::new(20.0, 20.0));
+                        ui.add(image);
+                    });
                 });
                 ui.separator();
             });
-            let id = ui.make_persistent_id(usize::MAX - solution_number);
-            if ui
-                .interact(response.response.rect, id, Sense::click())
-                .clicked()
-            {
-                ui.memory_mut(|m| {
-                    let should_toggle =
-                        m.data.get_temp_mut_or_default::<bool>(header_collapsing_id);
-                    *should_toggle = true;
-                });
-            }
         })
         .body(|ui| {
             solution_details(solution, ui, theme);
