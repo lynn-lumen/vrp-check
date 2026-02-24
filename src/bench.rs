@@ -80,8 +80,7 @@ fn generate_plot(
         .join(format!(
             "bench/{}.svg",
             std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs()
         ));
 
