@@ -15,7 +15,6 @@ bevy = { version = "0.18", default-features = false, features = [
 bevy_egui = "0.39.1"
 egui_plot = "0.34.0"
 egui_extras = { version = "0.33.3", features = ["image"] }
-# bevy-inspector-egui = "0.36.0"
 bevy_pancam = { version = "0.20.0", features = ["bevy_egui_0_39"] }
 dark-light = "2.0.0"
 
@@ -26,6 +25,9 @@ owo-colors = "4.2.3"
 #serde
 serde = { version = "1.0.228", features = ["derive"] }
 toml = "1.0.3+spec-1.1.0"
+
+# Plotting (for benchmarks)
+plotters = "0.3.7"
 
 # Util
 thiserror = "2.0.18"

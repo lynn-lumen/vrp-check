@@ -9,12 +9,14 @@ use std::{path::PathBuf, sync::LazyLock};
 
 use crate::{
     app::Solutions,
+    bench::bench,
     child::{ChildProcessStatus, ChildProcessWatcher},
     cli::{Cli, CommandAction, GuiCondition, SolverArgs, VrpSettings},
     vrp::Vrp,
 };
 
 mod app;
+mod bench;
 mod check;
 mod child;
 mod cli;
@@ -50,6 +52,12 @@ fn main() -> Result<(), std::io::Error> {
             best_objectives,
             benchmarks,
         } => clear_cache(best_objectives, benchmarks),
+        CommandAction::Bench {
+            instances,
+            samples,
+            max_node_count,
+            solver,
+        } => bench(instances, samples, max_node_count, solver),
     }
 }
 

@@ -201,7 +201,7 @@ fn spawn_process(
     Ok(receiver)
 }
 
-fn solver_command(solver: SolverArgs, instance: &Path) -> (Command, String) {
+pub fn solver_command(solver: SolverArgs, instance: &Path) -> (Command, String) {
     let Some(solver_path) = solver.solver.or_else(|| SETTINGS.solver.clone()) else {
         eprintln!("No solver command has been specified and no command has been configured.");
         panic!();

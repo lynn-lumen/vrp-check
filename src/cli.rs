@@ -43,6 +43,21 @@ pub enum CommandAction {
         #[arg(long, default_value = "false")]
         benchmarks: bool,
     },
+    Bench {
+        /// A folder containing the instances you want to solve.
+        instances: PathBuf,
+
+        /// How often each instance should be solved.
+        #[arg(long, default_value = "10")]
+        samples: usize,
+        /// The max amount of nodes in instances included in this benchmark.
+        /// Setting this value to zero will include all instances.
+        #[arg(long, default_value = "0")]
+        max_node_count: usize,
+
+        #[command(flatten)]
+        solver: SolverArgs,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]
