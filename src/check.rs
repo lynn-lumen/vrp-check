@@ -15,6 +15,12 @@ struct IncorrectObjective {
 struct EmptyRoute {
     indices_span: Span,
 }
+#[derive(Debug, Clone, Copy)]
+struct RouteOverCapacity {
+    route_load: u32,
+    capacity: u32,
+    indices_span: Span,
+}
 
 #[derive(Debug, Clone)]
 struct IssuesWithinRoute {
@@ -64,8 +70,12 @@ pub struct SolutionDiagnostics {
     // Errors
     /// If this value is Some, the objective given by the solution is different from the one computed here.
     objective: Option<IncorrectObjective>,
+    /// Nodes mentioned by the solution that have not been defined in the instance.
     unknown_nodes: BTreeMap<u32, IssuesWithinRoute>,
+    /// Routes that do not start or end at the depot.
     non_looping_routes: BTreeMap<u32, NonLoopingRoute>,
+    /// Routes with a 'load' greater than the capacity of the instance.
+    routes_over_capacity: BTreeMap<u32, RouteOverCapacity>,
 
     // Warnings
     /// Routes that do not include any nodes beside the depot are probably unintentional.
@@ -73,15 +83,13 @@ pub struct SolutionDiagnostics {
 }
 impl SolutionDiagnostics {
     pub fn diagnose(objective: &Loc<u64>, routes: &[Loc<Route>], vrp: &Vrp) -> Self {
-        let unknown_nodes = Self::unknown_nodes(routes, vrp);
-        let non_looping_routes = Self::non_looping_routes(routes, vrp);
-        let objective = Self::objective(objective, routes, vrp);
-        let empty_routes = Self::empty_routes(routes, vrp);
         Self {
-            objective,
-            unknown_nodes,
-            non_looping_routes,
-            empty_routes,
+            objective: Self::objective(objective, routes, vrp),
+            unknown_nodes: Self::unknown_nodes(routes, vrp),
+            non_looping_routes: Self::non_looping_routes(routes, vrp),
+            routes_over_capacity: Self::routes_over_capacity(routes, vrp),
+
+            empty_routes: Self::empty_routes(routes, vrp),
         }
     }
 
@@ -98,6 +106,30 @@ impl SolutionDiagnostics {
             }
         }
         empty_routes
+    }
+
+    fn routes_over_capacity(routes: &[Loc<Route>], vrp: &Vrp) -> BTreeMap<u32, RouteOverCapacity> {
+        let mut routes_over_capacity = BTreeMap::new();
+        for r in routes {
+            let route_load = r.indices.iter().fold(0, |acc, i| {
+                acc + vrp
+                    .node_coords
+                    .iter()
+                    .find_map(|n| (n.kunden_nummer == **i).then_some(n.demand))
+                    .unwrap_or_default()
+            });
+            if route_load > vrp.capacity {
+                routes_over_capacity.insert(
+                    *r.id,
+                    RouteOverCapacity {
+                        route_load,
+                        capacity: vrp.capacity,
+                        indices_span: r.indices_span(),
+                    },
+                );
+            }
+        }
+        routes_over_capacity
     }
 
     fn non_looping_routes(routes: &[Loc<Route>], vrp: &Vrp) -> BTreeMap<u32, NonLoopingRoute> {
@@ -178,6 +210,7 @@ impl SolutionDiagnostics {
             .map(Diagnostic::from)
             .chain(self.unknown_nodes.iter().map(Diagnostic::from))
             .chain(self.non_looping_routes.iter().map(Diagnostic::from))
+            .chain(self.routes_over_capacity.iter().map(Diagnostic::from))
             .chain(self.empty_routes.iter().map(Diagnostic::from))
     }
 
@@ -208,12 +241,14 @@ impl SolutionDiagnostics {
         });
         batch_list!(unknown_nodes, DiagnosticKind::UnknownNodesInRoute);
         batch_list!(non_looping_routes, DiagnosticKind::NonLoopingRoute);
+        batch_list!(routes_over_capacity, DiagnosticKind::EmptyRoute);
         batch_list!(empty_routes, DiagnosticKind::EmptyRoute);
 
         objective
             .into_iter()
             .chain(unknown_nodes)
             .chain(non_looping_routes)
+            .chain(routes_over_capacity)
             .chain(empty_routes)
     }
 }
@@ -239,6 +274,7 @@ enum DiagnosticKind {
     IncorrectObjective,
     UnknownNodesInRoute,
     NonLoopingRoute,
+    RouteOverCapacity,
     EmptyRoute,
 }
 impl DiagnosticKind {
@@ -254,6 +290,9 @@ impl DiagnosticKind {
             DiagnosticKind::NonLoopingRoute => {
                 format!("{count} routes do not form a loop starting and ending at the depot.")
             }
+            DiagnosticKind::RouteOverCapacity => {
+                format!("{count} routes exceed the given capacity.")
+            }
             DiagnosticKind::EmptyRoute => {
                 format!("{count} routes do not visit any nodes besides the depot.")
             }
@@ -266,6 +305,7 @@ impl DiagnosticKind {
             Self::IncorrectObjective => Severity::Error,
             Self::UnknownNodesInRoute => Severity::Error,
             Self::NonLoopingRoute => Severity::Error,
+            Self::RouteOverCapacity => Severity::Error,
 
             Self::EmptyRoute => Severity::Warning,
         }
@@ -307,6 +347,10 @@ enum InnerDiagnostic<'a> {
         route_id: &'a u32,
         issues: &'a NonLoopingRoute,
     },
+    RouteOverCapacity {
+        route_id: &'a u32,
+        issue: &'a RouteOverCapacity,
+    },
 
     // Warning
     EmptyRoute {
@@ -322,6 +366,7 @@ impl InnerDiagnostic<'_> {
             InnerDiagnostic::IncorrectObjective(_) => DiagnosticKind::IncorrectObjective,
             InnerDiagnostic::UnknownNodesInRoute { .. } => DiagnosticKind::UnknownNodesInRoute,
             InnerDiagnostic::NonLoopingRoute { .. } => DiagnosticKind::NonLoopingRoute,
+            InnerDiagnostic::RouteOverCapacity { .. } => DiagnosticKind::RouteOverCapacity,
 
             InnerDiagnostic::EmptyRoute { .. } => DiagnosticKind::EmptyRoute,
         }
@@ -342,6 +387,12 @@ impl InnerDiagnostic<'_> {
             ),
             InnerDiagnostic::NonLoopingRoute { route_id, issues } => {
                 format!("Route `{route_id}` {} at the depot.", issues.problems())
+            }
+            InnerDiagnostic::RouteOverCapacity { route_id, issue } => {
+                format!(
+                    "Route `{route_id}` has a load of {}, which is greater than the stated capacity of {}.",
+                    issue.route_load, issue.capacity
+                )
             }
             InnerDiagnostic::EmptyRoute { route_id, .. } => {
                 format!("Route `{route_id}` does not visit any nodes (besides the depot).")
@@ -377,6 +428,9 @@ impl InnerDiagnostic<'_> {
                 &self.message(),
                 issues.spans().iter().copied(),
             ),
+            InnerDiagnostic::RouteOverCapacity { issue, .. } => {
+                source.write_diagnostic_at(writer, severity, &self.message(), issue.indices_span)
+            }
             InnerDiagnostic::EmptyRoute { issue, .. } => {
                 source.write_diagnostic_at(writer, severity, &self.message(), issue.indices_span)
             }
@@ -401,6 +455,11 @@ impl<'a> From<(&'a u32, &'a IssuesWithinRoute)> for InnerDiagnostic<'a> {
 impl<'a> From<(&'a u32, &'a NonLoopingRoute)> for InnerDiagnostic<'a> {
     fn from((route_id, issues): (&'a u32, &'a NonLoopingRoute)) -> Self {
         Self::NonLoopingRoute { route_id, issues }
+    }
+}
+impl<'a> From<(&'a u32, &'a RouteOverCapacity)> for InnerDiagnostic<'a> {
+    fn from((route_id, issue): (&'a u32, &'a RouteOverCapacity)) -> Self {
+        Self::RouteOverCapacity { route_id, issue }
     }
 }
 impl<'a> From<(&'a u32, &'a EmptyRoute)> for InnerDiagnostic<'a> {
