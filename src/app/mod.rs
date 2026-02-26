@@ -130,7 +130,7 @@ enum VisibleSolution {
 fn setup(mut commands: Commands, vrp: Res<Vrp>) {
     let mut min = UVec2::MAX;
     let mut max = UVec2::MIN;
-    for n in &vrp.node_coords {
+    for n in vrp.node_coords.values() {
         let n = UVec2::new(n.x, n.y);
         min = min.min(n);
         max = max.max(n);

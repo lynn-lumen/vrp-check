@@ -43,7 +43,7 @@ fn spawn_points(
 ) {
     let mut min = UVec2::MAX;
     let mut max = UVec2::MIN;
-    for n in &vrp.node_coords {
+    for n in vrp.node_coords.values() {
         let n = UVec2::new(n.x, n.y);
         min = min.min(n);
         max = max.max(n);
@@ -56,7 +56,7 @@ fn spawn_points(
     let node_size = Vec2::splat(radius * 0.002);
 
     let mut id_to_entity = HashMap::new();
-    for n in &vrp.node_coords {
+    for n in vrp.node_coords.values() {
         let sprite = if vrp.depot == n.kunden_nummer {
             Sprite {
                 color: theme.colors().depot.normal,

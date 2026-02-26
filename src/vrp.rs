@@ -19,7 +19,8 @@ pub struct Vrp {
 impl Vrp {
     pub fn from_serialized(ser: String) -> Result<Self, VrpParseError> {
         let file = parse_vrp(ser)?;
-        let mut node_coords = Vec::with_capacity(file.node_coords.len());
+        let mut node_coords =
+            HashMap::with_capacity_and_hasher(file.node_coords.len(), FixedHasher);
         let mut kunden_nummer_coords =
             HashMap::with_capacity_and_hasher(file.node_coords.len(), FixedHasher);
         for n in file.node_coords {
@@ -28,12 +29,15 @@ impl Vrp {
                 .get(&n.kunden_nummer)
                 .copied()
                 .unwrap_or_default();
-            node_coords.push(NodeCoord {
-                kunden_nummer: n.kunden_nummer,
-                x: n.x,
-                y: n.y,
-                demand,
-            });
+            node_coords.insert(
+                n.kunden_nummer,
+                NodeCoord {
+                    kunden_nummer: n.kunden_nummer,
+                    x: n.x,
+                    y: n.y,
+                    demand,
+                },
+            );
             kunden_nummer_coords.insert(n.kunden_nummer, Vec2::new(n.x as f32, n.y as f32));
         }
         Ok(Self {
@@ -78,7 +82,7 @@ impl DerefMut for Vrp {
 #[derive(Debug, Clone)]
 pub struct VrpInstance {
     pub edge_weight_type: EdgeWeightType,
-    pub node_coords: Vec<NodeCoord>,
+    pub node_coords: HashMap<u32, NodeCoord, FixedHasher>,
     pub depot: u32,
     pub capacity: u32,
 
@@ -87,7 +91,11 @@ pub struct VrpInstance {
 impl Hash for VrpInstance {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.edge_weight_type.hash(state);
-        self.node_coords.hash(state);
+        for (k, v) in &self.node_coords {
+            k.hash(state);
+            v.x.to_ne_bytes().hash(state);
+            v.y.to_ne_bytes().hash(state);
+        }
         self.depot.hash(state);
         self.capacity.hash(state);
         for (k, v) in &self.kunden_nummer_coords {

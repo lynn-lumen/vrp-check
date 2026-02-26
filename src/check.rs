@@ -112,11 +112,7 @@ impl SolutionDiagnostics {
         let mut routes_over_capacity = BTreeMap::new();
         for r in routes {
             let route_load = r.indices.iter().fold(0, |acc, i| {
-                acc + vrp
-                    .node_coords
-                    .iter()
-                    .find_map(|n| (n.kunden_nummer == **i).then_some(n.demand))
-                    .unwrap_or_default()
+                acc + vrp.node_coords.get(i).map(|n| n.demand).unwrap_or_default()
             });
             if route_load > vrp.capacity {
                 routes_over_capacity.insert(
@@ -152,7 +148,7 @@ impl SolutionDiagnostics {
         let mut unknown_nodes = BTreeMap::new();
         for r in routes {
             for i in &r.indices {
-                if !vrp.node_coords.iter().any(|n| n.kunden_nummer == **i) {
+                if !vrp.node_coords.contains_key(i) {
                     unknown_nodes
                         .entry(*r.id)
                         .or_insert_with(IssuesWithinRoute::new)
@@ -177,10 +173,10 @@ impl SolutionDiagnostics {
         };
         for r in routes {
             for i in r.indices.windows(2) {
-                let Some(a) = vrp.node_coords.iter().find(|n| n.kunden_nummer == *i[0]) else {
+                let Some(a) = vrp.node_coords.get(&*i[0]) else {
                     continue;
                 };
-                let Some(b) = vrp.node_coords.iter().find(|n| n.kunden_nummer == *i[1]) else {
+                let Some(b) = vrp.node_coords.get(&*i[1]) else {
                     continue;
                 };
                 objective += dist(a, b);

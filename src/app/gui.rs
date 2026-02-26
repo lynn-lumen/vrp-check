@@ -52,11 +52,7 @@ fn draw_egui(
                 if let Some(selection) = selection {
                     match &*selection {
                         Selection::Point(id) => {
-                            let node = vrp
-                                .node_coords
-                                .iter()
-                                .find(|n| n.kunden_nummer == *id)
-                                .unwrap();
+                            let node = vrp.node_coords.get(&id).unwrap();
                             // ui_for_value_readonly(node, ui, &type_registry.0.read()); // TODO without bevy-inspector-egui
                         }
                     }
