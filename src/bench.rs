@@ -1,13 +1,18 @@
-use std::{
-    ops::{Range},
-    path::PathBuf,
-    time::{Instant},
-};
+use std::{ops::Range, path::PathBuf, time::Instant};
 
 use owo_colors::OwoColorize;
-use plotters::{prelude::*, style::text_anchor::{HPos, Pos, VPos}};
+use plotters::{
+    prelude::*,
+    style::text_anchor::{HPos, Pos, VPos},
+};
 
-use crate::{SETTINGS, child::solver_command, cli::SolverArgs, solution::Solution, vrp::Vrp};
+use crate::{
+    SETTINGS,
+    child::solver_command,
+    cli::SolverArgs,
+    solution::Solution,
+    vrp::{EdgeWeightType, Vrp},
+};
 
 pub fn bench(
     instances: PathBuf,
@@ -60,6 +65,7 @@ pub fn bench(
         timings.sort();
         let timings = timings.iter().map(|t| t.as_millis() as f64).collect();
         measurements.push(Measurements {
+            edge_weight_type: vrp.edge_weight_type,
             n: vrp.node_coords.len(),
             timings,
         });
@@ -99,7 +105,41 @@ fn generate_plot(
         .y_desc("Time [ms]")
         .draw()?;
     chart.draw_series(measurements.measurements.iter().flat_map(|m| m.candle()))?;
-    chart.draw_series(LineSeries::new(measurements.measurements.iter().flat_map(|m| Some((m.n as f64, m.mean()?))), &BLUE))?;
+
+    chart
+        .draw_series(LineSeries::new(
+            measurements
+                .measurements
+                .iter()
+                .filter(|m| m.edge_weight_type == EdgeWeightType::Euclidian)
+                .flat_map(|m| Some((m.n as f64, m.mean()?))),
+            &BLUE,
+        ))?
+        .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], BLUE))
+        .label("Euclidian");
+    chart
+        .draw_series(LineSeries::new(
+            measurements
+                .measurements
+                .iter()
+                .filter(|m| m.edge_weight_type == EdgeWeightType::Ceil)
+                .flat_map(|m| Some((m.n as f64, m.mean()?))),
+            &GREEN,
+        ))?
+        .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], GREEN))
+        .label("Ceil");
+    chart
+        .draw_series(LineSeries::new(
+            measurements
+                .measurements
+                .iter()
+                .filter(|m| m.edge_weight_type == EdgeWeightType::Manhattan)
+                .flat_map(|m| Some((m.n as f64, m.mean()?))),
+            &RED,
+        ))?
+        .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], RED))
+        .label("Manhattan");
+	chart.configure_series_labels().position(SeriesLabelPosition::UpperLeft).margin(10).background_style(WHITE).border_style(BLACK).draw()?;
 
     let (w, h) = root.dim_in_pixel();
     root.draw(
@@ -118,39 +158,42 @@ struct MeasurementCollection {
 }
 impl MeasurementCollection {
     fn x_range(&self) -> Range<f64> {
-		let max = self.measurements.last().map(|m| m.n as f64).unwrap_or(1.0) * 1.1;
+        let max = self.measurements.last().map(|m| m.n as f64).unwrap_or(1.0) * 1.1;
         0.0..max
     }
     fn y_range(&self) -> Range<f64> {
-		let max = self
+        let max = self
             .measurements
             .iter()
             .flat_map(|m| m.timings.last().copied())
             .max_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-            .unwrap_or(1.0) * 1.1;
+            .unwrap_or(1.0)
+            * 1.1;
         0.0..max
     }
 }
 
 struct Measurements {
+    edge_weight_type: EdgeWeightType,
     n: usize,
     timings: Vec<f64>,
 }
 impl Measurements {
-	pub fn mean(&self) -> Option<f64> {
-		(!self.timings.is_empty()).then_some(self.timings.iter().copied().sum::<f64>() / self.timings.len() as f64)
-	}
-	pub fn std_dev(&self) -> Option<f64> {
-		let mean = self.mean()?;
-		let variance = self
-			.timings
-			.iter()
-			.copied()
-			.map(|t| (t - mean).powi(2))
-			.sum::<f64>()
-			/ self.timings.len() as f64;
-		Some(variance.sqrt())
-	}
+    pub fn mean(&self) -> Option<f64> {
+        (!self.timings.is_empty())
+            .then_some(self.timings.iter().copied().sum::<f64>() / self.timings.len() as f64)
+    }
+    pub fn std_dev(&self) -> Option<f64> {
+        let mean = self.mean()?;
+        let variance = self
+            .timings
+            .iter()
+            .copied()
+            .map(|t| (t - mean).powi(2))
+            .sum::<f64>()
+            / self.timings.len() as f64;
+        Some(variance.sqrt())
+    }
 
     pub fn candle(&self) -> Option<CandleStick<f64, f64>> {
         if self.timings.is_empty() {

@@ -157,7 +157,7 @@ pub enum ParseVrpTypeError {
     Unknown(String),
 }
 
-#[derive(Debug, Clone, Copy, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EdgeWeightType {
     Euclidian,
     Ceil,
