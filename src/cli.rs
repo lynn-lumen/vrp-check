@@ -1,6 +1,10 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::{
+    io::Error,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use crate::solution::SolutionState;
 
@@ -100,9 +104,72 @@ pub struct SolverArgs {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct VrpSettings {
-    pub solver: Option<PathBuf>,
+    solver: Option<PathBuf>,
     #[serde(default)]
-    pub solver_args: Vec<String>,
+    solver_args: Vec<String>,
 
-    pub store_dir: Option<PathBuf>,
+    store_dir: Option<PathBuf>,
+}
+impl VrpSettings {
+    pub fn benchmark_dir(&self) -> std::io::Result<PathBuf> {
+        self.store_dir
+            .as_ref()
+            .map(|p| p.join("bench"))
+            .ok_or(Error::other("No store dir has been configured."))
+    }
+    pub fn cache_dir(&self) -> std::io::Result<PathBuf> {
+        self.store_dir
+            .as_ref()
+            .map(|p| p.join("cache"))
+            .ok_or(Error::other("No store dir has been configured."))
+    }
+    pub fn objectives_dir(&self) -> std::io::Result<PathBuf> {
+        self.store_dir
+            .as_ref()
+            .map(|p| p.join("objectives"))
+            .ok_or(Error::other("No store dir has been configured."))
+    }
+
+    pub fn solver_command(
+        &self,
+        solver: Option<PathBuf>,
+        args: Vec<String>,
+        instance: &Path,
+    ) -> std::io::Result<(Command, String)> {
+        let solver_path = solver.or_else(|| self.solver.clone()).ok_or(Error::other(
+            "No solver has been configured. Please specify one via the CLI or the config file.",
+        ))?;
+        let mut command = Command::new(&solver_path);
+        command.arg(instance).args(&self.solver_args).args(&args);
+
+        let mut command_str = String::new();
+        command_str.push_str(&solver_path.to_string_lossy());
+        command_str.push(' ');
+        command_str.push_str(&instance.to_string_lossy());
+        for arg in self.solver_args.iter().chain(&args) {
+            command_str.push(' ');
+            command_str.push_str(arg);
+        }
+
+        Ok((command, command_str))
+    }
+
+    pub fn clear_cache(&self, best_objectives: bool, benchmarks: bool) -> std::io::Result<()> {
+        let Some(store_dir) = &self.store_dir else {
+            return Ok(());
+        };
+        if !std::fs::exists(store_dir).unwrap_or_default() {
+            return Ok(());
+        }
+
+        let _ = std::fs::remove_dir_all(store_dir.join("cache"));
+        if best_objectives {
+            let _ = std::fs::remove_dir_all(store_dir.join("objectives"));
+        }
+        if benchmarks {
+            let _ = std::fs::remove_dir_all(store_dir.join("bench"));
+        }
+
+        Ok(())
+    }
 }

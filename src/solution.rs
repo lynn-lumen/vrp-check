@@ -1,4 +1,5 @@
-use std::{fmt::Display, num::ParseIntError};
+use owo_colors::OwoColorize;
+use std::{fmt::Display, num::ParseIntError, time::Duration};
 use thiserror::Error;
 
 use crate::{
@@ -17,6 +18,15 @@ pub enum SolutionState {
 impl SolutionState {
     pub fn is_ok(&self) -> bool {
         matches!(self, SolutionState::Valid | SolutionState::Warned)
+    }
+
+    pub fn color_string(&self) -> String {
+        match self {
+            Self::Valid => "valid".green().bold().to_string(),
+            Self::Warned => "valid with warnings".yellow().bold().to_string(),
+            Self::Invalid => "invalid".red().bold().to_string(),
+            Self::Unparsable => "unparsable".red().bold().to_string(),
+        }
     }
 }
 impl Display for SolutionState {
@@ -97,6 +107,35 @@ impl Solution {
         }
         Ok(())
     }
+    pub fn print_summary(&self, time: Option<Duration>) {
+        let mut errs = 0;
+        let mut warnings = 0;
+        match &self.content {
+            SolutionContent::Parsed { diagnostics, .. } => {
+                for d in diagnostics.iter_batched(None) {
+                    match d.severity() {
+                        crate::parse::Severity::Error => errs += d.total,
+                        crate::parse::Severity::Warning => warnings += d.total,
+                    }
+                }
+            }
+            SolutionContent::Unparsable { errors } => {
+                errs += errors.len();
+            }
+        }
+        print!("{} solution", self.state().color_string());
+        if errs > 0 {
+            print!(", {errs} {}", "errors".red());
+        }
+        if warnings > 0 {
+            print!(", {warnings} {}", "warnings".yellow());
+        }
+        if let Some(time) = time {
+            print!("{}", format!(" (generated in {time:?})").dimmed())
+        }
+        println!();
+    }
+
     pub fn iter_diagnostics<'a>(&'a self) -> impl Iterator<Item = Diagnostic<'a>> {
         std::iter::empty()
             .chain(

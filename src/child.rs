@@ -37,16 +37,17 @@ impl ChildProcessWatcher {
         let cache_file = (!solver.no_cache)
             .then(|| {
                 SETTINGS
-                    .store_dir
-                    .as_ref()
-                    .map(|d| d.join(format!("cache/{vrp_hash}.vrpsol")))
+                    .cache_dir()
+                    .map(|d| d.join(format!("{vrp_hash}.vrpsol")))
                     .and_then(|path| {
-                        std::fs::create_dir_all(path.parent().unwrap()).ok()?;
-                        std::fs::File::create(path).ok()
+                        std::fs::create_dir_all(path.parent().unwrap())?;
+                        std::fs::File::create(path)
                     })
+                    .ok()
             })
             .flatten();
-        let (command, command_str) = solver_command(solver, instance);
+        let (command, command_str) =
+            SETTINGS.solver_command(solver.solver, solver.solver_args, instance)?;
         let receiver = spawn_process(command, cache_file)?;
         Ok(Self {
             receiver: Some(receiver),
@@ -199,25 +200,4 @@ fn spawn_process(
         }
     });
     Ok(receiver)
-}
-
-pub fn solver_command(solver: SolverArgs, instance: &Path) -> (Command, String) {
-    let Some(solver_path) = solver.solver.or_else(|| SETTINGS.solver.clone()) else {
-        eprintln!("No solver command has been specified and no command has been configured.");
-        panic!();
-    };
-
-    let mut command = Command::new(&solver_path);
-    command.arg(instance).args(&solver.solver_args);
-
-    let mut command_str = String::new();
-    command_str.push_str(&solver_path.to_string_lossy());
-    command_str.push(' ');
-    command_str.push_str(&instance.to_string_lossy());
-    for arg in &solver.solver_args {
-        command_str.push(' ');
-        command_str.push_str(arg);
-    }
-
-    (command, command_str)
 }

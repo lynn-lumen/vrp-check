@@ -57,8 +57,10 @@ impl Solutions {
     pub fn from_cached(vrp: &Vrp) -> Option<Self> {
         let vrp_hash = vrp.hashed_id();
 
-        let store_dir = SETTINGS.store_dir.as_ref()?;
-        let solutions_path = store_dir.join(format!("cache/{vrp_hash}.vrpsol"));
+        let solutions_path = SETTINGS
+            .cache_dir()
+            .ok()?
+            .join(format!("{vrp_hash}.vrpsol"));
         let source = std::fs::read_to_string(&solutions_path).ok()?;
         let mut sol = Solutions::default();
 
@@ -94,6 +96,7 @@ impl Solutions {
     }
     pub fn add(&mut self, solution: Solution) {
         solution.print_diagnostics().unwrap();
+        solution.print_summary(None);
         if let Some(obj) = solution.objective()
             && solution.state().is_ok()
         {

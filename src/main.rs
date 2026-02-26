@@ -51,7 +51,7 @@ fn main() -> Result<(), std::io::Error> {
         CommandAction::ClearCache {
             best_objectives,
             benchmarks,
-        } => clear_cache(best_objectives, benchmarks),
+        } => SETTINGS.clear_cache(best_objectives, benchmarks),
         CommandAction::Bench {
             instances,
             samples,
@@ -103,23 +103,5 @@ fn view_instance(instance: PathBuf, solutions: bool) -> std::io::Result<()> {
 
     let child = ChildProcessWatcher::new_unconnected();
     crate::app::run_app(vrp, solutions, child);
-    Ok(())
-}
-fn clear_cache(best_objectives: bool, benchmarks: bool) -> std::io::Result<()> {
-    let Some(store_dir) = &SETTINGS.store_dir else {
-        return Ok(());
-    };
-    if !std::fs::exists(store_dir).unwrap_or_default() {
-        return Ok(());
-    }
-
-    let _ = std::fs::remove_dir_all(store_dir.join("cache"));
-    if best_objectives {
-        let _ = std::fs::remove_dir_all(store_dir.join("objectives"));
-    }
-    if benchmarks {
-        let _ = std::fs::remove_dir_all(store_dir.join("bench"));
-    }
-
     Ok(())
 }

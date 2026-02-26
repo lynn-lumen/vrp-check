@@ -8,7 +8,6 @@ use plotters::{
 
 use crate::{
     SETTINGS,
-    child::solver_command,
     cli::SolverArgs,
     solution::Solution,
     vrp::{EdgeWeightType, Vrp},
@@ -40,7 +39,7 @@ pub fn bench(
         println!("Benching {:?}", p.path());
         let mut timings = vec![];
         for _i in 0..samples {
-            let (mut command, _) = solver_command(solver.clone(), &p.path());
+            let (mut command, _) = SETTINGS.solver_command(solver.solver.clone(), solver.solver_args.clone(), &p.path())?;
 
             print!("\tStarting run...   ");
             let start = Instant::now();
@@ -57,7 +56,7 @@ pub fn bench(
             }
             let solution =
                 Solution::parse(String::from_utf8_lossy(&output.stdout).to_string(), &vrp);
-            println!("{} solution in {duration:?}", solution.state().bold());
+			solution.print_summary(Some(duration));
             if solution.state().is_ok() {
                 timings.push(duration);
             }
@@ -80,11 +79,9 @@ fn generate_plot(
     samples: usize,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let plot_file = SETTINGS
-        .store_dir
-        .as_ref()
-        .ok_or(std::io::Error::other("No store dir configured"))?
+        .benchmark_dir()?
         .join(format!(
-            "bench/{}.svg",
+            "{}.svg",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs()
