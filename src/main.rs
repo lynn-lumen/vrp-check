@@ -28,12 +28,9 @@ pub static SETTINGS: LazyLock<VrpSettings> = LazyLock::new(|| {
     let Ok(settings) = std::fs::read_to_string("vrp-check.toml") else {
         return VrpSettings::default();
     };
-    let Ok(settings) =
-        toml::from_str(&settings).inspect_err(|err| eprintln!("Failed to parse settings: {err}"))
-    else {
-        panic!();
-    };
-    settings
+    toml::from_str(&settings)
+        .inspect_err(|err| eprintln!("Failed to parse settings: {err}"))
+        .unwrap_or_default()
 });
 
 fn main() -> Result<(), std::io::Error> {

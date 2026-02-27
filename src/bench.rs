@@ -1,4 +1,4 @@
-use std::{ops::Range, path::PathBuf, time::Instant};
+use std::{io::Write, ops::Range, path::PathBuf, time::Instant};
 
 use owo_colors::OwoColorize;
 use plotters::{
@@ -42,6 +42,7 @@ pub fn bench(
             let (mut command, _) = SETTINGS.solver_command(solver.solver.clone(), solver.solver_args.clone(), &p.path())?;
 
             print!("\tStarting run...   ");
+			std::io::stdout().flush()?;
             let start = Instant::now();
             let output = command.output()?;
             let duration = Instant::now().duration_since(start);
@@ -56,11 +57,15 @@ pub fn bench(
             }
             let solution =
                 Solution::parse(String::from_utf8_lossy(&output.stdout).to_string(), &vrp);
+			if solution.state().is_ok() {
+				timings.push(duration);
+				SETTINGS.update_bks(&vrp, solution.objective().unwrap());
+			} else {
+				println!();
+				solution.print_diagnostics()?;	
+			}
 			solution.print_summary(Some(duration));
-            if solution.state().is_ok() {
-                timings.push(duration);
-            }
-        }
+			}
         timings.sort();
         let timings = timings.iter().map(|t| t.as_millis() as f64).collect();
         measurements.push(Measurements {

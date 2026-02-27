@@ -1,12 +1,14 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
 use std::{
+    collections::BTreeMap,
     io::Error,
     path::{Path, PathBuf},
     process::Command,
+    sync::RwLock,
 };
 
-use crate::solution::SolutionState;
+use crate::{solution::SolutionState, vrp::Vrp};
 
 #[derive(Debug, Clone, Parser)]
 pub struct Cli {
@@ -38,9 +40,9 @@ pub enum CommandAction {
         #[arg(long, short, default_value = "true")]
         solutions: bool,
     },
-    /// Clear cached solutions, optionally including the best objectives or benchmarks.
+    /// Clear cached solutions, optionally including the best known solutions/objectives or benchmarks.
     ClearCache {
-        /// Also clear the best objectives achieved for each instance.
+        /// Also clear the best known solutions/objectives achieved for each instance.
         #[arg(long, default_value = "false")]
         best_objectives: bool,
         /// Also clear the benchmarks.
@@ -102,13 +104,14 @@ pub struct SolverArgs {
     pub solver_args: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct VrpSettings {
     solver: Option<PathBuf>,
     #[serde(default)]
     solver_args: Vec<String>,
 
     store_dir: Option<PathBuf>,
+    bks: RwLock<Option<BTreeMap<u64, u64>>>,
 }
 impl VrpSettings {
     pub fn benchmark_dir(&self) -> std::io::Result<PathBuf> {
@@ -123,10 +126,10 @@ impl VrpSettings {
             .map(|p| p.join("cache"))
             .ok_or(Error::other("No store dir has been configured."))
     }
-    pub fn objectives_dir(&self) -> std::io::Result<PathBuf> {
+    fn bks_file(&self) -> std::io::Result<PathBuf> {
         self.store_dir
             .as_ref()
-            .map(|p| p.join("objectives"))
+            .map(|p| p.join("bks.toml"))
             .ok_or(Error::other("No store dir has been configured."))
     }
 
@@ -164,12 +167,57 @@ impl VrpSettings {
 
         let _ = std::fs::remove_dir_all(store_dir.join("cache"));
         if best_objectives {
-            let _ = std::fs::remove_dir_all(store_dir.join("objectives"));
+            let _ = std::fs::remove_file(store_dir.join("bks.toml"));
         }
         if benchmarks {
             let _ = std::fs::remove_dir_all(store_dir.join("bench"));
         }
 
         Ok(())
+    }
+
+    pub fn get_bks(&self, vrp: &Vrp) -> Option<u64> {
+        self.bks.clear_poison();
+        let mut bks = self.bks.write().ok()?;
+        let Some(bks) = &mut *bks else {
+            let Ok(bks_file) = self.bks_file() else {
+                *bks = Some(BTreeMap::default());
+                return None;
+            };
+            let Ok(settings) = std::fs::read_to_string(bks_file) else {
+                *bks = Some(BTreeMap::default());
+                return None;
+            };
+
+            let parsed: BTreeMap<u64, u64> = toml::from_str(&settings)
+                .inspect_err(|err| eprintln!("Failed to parse bks: {err}"))
+                .unwrap_or_default();
+            let best_known = parsed.get(&vrp.hashed_id()).copied();
+            *bks = Some(parsed);
+
+            return best_known;
+        };
+        bks.get(&vrp.hashed_id()).copied()
+    }
+    pub fn update_bks(&self, vrp: &Vrp, objective: u64) {
+        if self.get_bks(vrp).is_some_and(|o| o > objective)
+            && let Ok(mut bks) = self.bks.write()
+        {
+            bks.get_or_insert_default()
+                .insert(vrp.hashed_id(), objective);
+        }
+    }
+    pub fn save_bks(&self) -> std::io::Result<()> {
+        let Ok(bks) = self.bks.read() else {
+            return Ok(());
+        };
+        let Some(bks) = &*bks else {
+            return Ok(());
+        };
+        let bks_file = self.bks_file()?;
+        if let Some(parent) = bks_file.parent().take_if(|p| !p.exists()) {
+            std::fs::create_dir_all(parent)?;
+        };
+        std::fs::write(bks_file, toml::to_string(bks).unwrap())
     }
 }

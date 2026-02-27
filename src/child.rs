@@ -158,7 +158,6 @@ fn spawn_process(
                         let _ = cache_file.write_all(&bytes_buffer[0..n]);
                     };
                     let new_text = String::from_utf8_lossy(&bytes_buffer[0..n]);
-                    print!("{new_text}");
                     string_buffer.push_str(&new_text);
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => {

@@ -43,7 +43,7 @@ impl Theme {
         node: PointColor::from_color_with_alphas(Srgba::WHITE, 0.2, 0.7, 1.0),
         background: Color::BLACK,
 
-        depot_line: Color::Srgba(Srgba::new(1.0, 1.0, 1.0, 0.2)),
+        depot_line: Color::Srgba(Srgba::rgb(0.1, 0.1, 0.1)),
         line: Color::WHITE,
 
         valid: Color::Srgba(Srgba::rgb(0.0, 0.8, 0.415)),
