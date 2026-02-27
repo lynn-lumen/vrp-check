@@ -50,10 +50,19 @@ pub fn run_app(vrp: Vrp, solutions: Solutions, process: ChildProcessWatcher) {
 
 #[derive(Debug, Clone, Default, Resource)]
 pub struct Solutions {
+    vrp_id: u64,
     solutions: Vec<Solution>,
     optimum: Option<u64>,
 }
 impl Solutions {
+    pub fn new_for(vrp: &Vrp) -> Self {
+        Self {
+            vrp_id: vrp.hashed_id(),
+            solutions: vec![],
+            optimum: SETTINGS.get_bks(vrp.hashed_id()),
+        }
+    }
+
     pub fn from_cached(vrp: &Vrp) -> Option<Self> {
         let vrp_hash = vrp.hashed_id();
 
@@ -62,7 +71,7 @@ impl Solutions {
             .ok()?
             .join(format!("{vrp_hash}.vrpsol"));
         let source = std::fs::read_to_string(&solutions_path).ok()?;
-        let mut sol = Solutions::default();
+        let mut sol = Solutions::new_for(vrp);
 
         let mut buffer = String::new();
         let mut start_line = None;
@@ -100,7 +109,8 @@ impl Solutions {
         if let Some(obj) = solution.objective()
             && solution.state().is_ok()
         {
-            self.optimum = Some(self.optimum.unwrap_or(obj).min(obj));
+            self.optimum = Some(SETTINGS.update_bks(self.vrp_id, obj));
+            let _ = SETTINGS.save_bks();
         }
         self.solutions.push(solution);
     }

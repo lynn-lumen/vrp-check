@@ -8,7 +8,7 @@ use std::{
     sync::RwLock,
 };
 
-use crate::{solution::SolutionState, vrp::Vrp};
+use crate::solution::SolutionState;
 
 #[derive(Debug, Clone, Parser)]
 pub struct Cli {
@@ -176,7 +176,7 @@ impl VrpSettings {
         Ok(())
     }
 
-    pub fn get_bks(&self, vrp: &Vrp) -> Option<u64> {
+    pub fn get_bks(&self, vrp_id: u64) -> Option<u64> {
         self.bks.clear_poison();
         let mut bks = self.bks.write().ok()?;
         let Some(bks) = &mut *bks else {
@@ -192,20 +192,22 @@ impl VrpSettings {
             let parsed: BTreeMap<u64, u64> = toml::from_str(&settings)
                 .inspect_err(|err| eprintln!("Failed to parse bks: {err}"))
                 .unwrap_or_default();
-            let best_known = parsed.get(&vrp.hashed_id()).copied();
+            let best_known = parsed.get(&vrp_id).copied();
             *bks = Some(parsed);
 
             return best_known;
         };
-        bks.get(&vrp.hashed_id()).copied()
+        bks.get(&vrp_id).copied()
     }
-    pub fn update_bks(&self, vrp: &Vrp, objective: u64) {
-        if self.get_bks(vrp).is_some_and(|o| o > objective)
+    pub fn update_bks(&self, vrp_id: u64, objective: u64) -> u64 {
+        let old = self.get_bks(vrp_id);
+        if old.is_none_or(|o| o > objective)
             && let Ok(mut bks) = self.bks.write()
         {
-            bks.get_or_insert_default()
-                .insert(vrp.hashed_id(), objective);
+            bks.get_or_insert_default().insert(vrp_id, objective);
+            return objective;
         }
+        old.unwrap_or(objective)
     }
     pub fn save_bks(&self) -> std::io::Result<()> {
         let Ok(bks) = self.bks.read() else {

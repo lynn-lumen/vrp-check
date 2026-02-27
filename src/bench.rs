@@ -32,6 +32,7 @@ pub fn bench(
                 continue;
             }
         };
+		let vrp_id = vrp.hashed_id();
         if vrp.node_coords.len() > max_node_count && max_node_count != 0 {
             continue;
         }
@@ -59,7 +60,7 @@ pub fn bench(
                 Solution::parse(String::from_utf8_lossy(&output.stdout).to_string(), &vrp);
 			if solution.state().is_ok() {
 				timings.push(duration);
-				SETTINGS.update_bks(&vrp, solution.objective().unwrap());
+				SETTINGS.update_bks(vrp_id, solution.objective().unwrap());
 			} else {
 				println!();
 				solution.print_diagnostics()?;	
@@ -74,6 +75,8 @@ pub fn bench(
             timings,
         });
     }
+	let _ = SETTINGS.save_bks();
+
     measurements.sort_by_key(|m| m.n);
     let measurements = MeasurementCollection { measurements };
     generate_plot(measurements, samples).map_err(std::io::Error::other)
