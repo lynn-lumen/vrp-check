@@ -270,8 +270,9 @@ impl SourceLayout {
 
             Self::write_line_start(&mut writer, line_number_len, None)?;
             severity.write_color(&mut writer, &squiggles(line))?;
+            writeln!(&mut writer)?;
         }
-        writeln!(&mut writer, "\n")
+        writeln!(&mut writer)
     }
     fn write_line(
         &self,

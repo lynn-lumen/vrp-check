@@ -21,6 +21,21 @@ struct RouteOverCapacity {
     capacity: u32,
     indices_span: Span,
 }
+#[derive(Debug, Clone, Copy)]
+enum NonMonotoneRouteId {
+    StartNotOne(Span),
+    IdJump {
+        previous_id: Span,
+        current_id: Span,
+        expected: u32,
+        actual: u32,
+    },
+}
+#[derive(Debug, Clone)]
+struct RepeatedlyVisitedNode {
+    node_id: u32,
+    from: Vec<Span>,
+}
 
 #[derive(Debug, Clone)]
 struct IssuesWithinRoute {
@@ -80,6 +95,8 @@ pub struct SolutionDiagnostics {
     // Warnings
     /// Routes that do not include any nodes beside the depot are probably unintentional.
     empty_routes: BTreeMap<u32, EmptyRoute>,
+    non_monotone_route_ids: Vec<NonMonotoneRouteId>,
+    nodes_visited_repeatedly: Vec<RepeatedlyVisitedNode>,
 }
 impl SolutionDiagnostics {
     pub fn diagnose(objective: &Loc<u64>, routes: &[Loc<Route>], vrp: &Vrp) -> Self {
@@ -90,7 +107,51 @@ impl SolutionDiagnostics {
             routes_over_capacity: Self::routes_over_capacity(routes, vrp),
 
             empty_routes: Self::empty_routes(routes, vrp),
+            non_monotone_route_ids: Self::non_monotone_route_ids(routes),
+            nodes_visited_repeatedly: Self::nodes_visited_repeatedly(routes, vrp),
         }
+    }
+
+    fn nodes_visited_repeatedly(routes: &[Loc<Route>], vrp: &Vrp) -> Vec<RepeatedlyVisitedNode> {
+        let mut visited_nodes: BTreeMap<u32, Vec<Span>> = BTreeMap::new();
+        for r in routes {
+            for i in &r.indices {
+                if **i != vrp.depot {
+                    visited_nodes.entry(**i).or_insert(vec![]).push(i.span());
+                }
+            }
+        }
+        visited_nodes
+            .into_iter()
+            .filter(|(_k, v)| v.len() > 1)
+            .map(|(node_id, from)| RepeatedlyVisitedNode { node_id, from })
+            .collect()
+    }
+
+    fn non_monotone_route_ids(routes: &[Loc<Route>]) -> Vec<NonMonotoneRouteId> {
+        let mut non_monotone_route_ids = vec![];
+        let mut previous: Option<Loc<u32>> = None;
+        for r in routes {
+            match previous {
+                None => {
+                    if *r.id != 1 {
+                        non_monotone_route_ids.push(NonMonotoneRouteId::StartNotOne(r.id.span()));
+                    }
+                }
+                Some(previous) => {
+                    if *r.id != *previous + 1 {
+                        non_monotone_route_ids.push(NonMonotoneRouteId::IdJump {
+                            previous_id: previous.span(),
+                            current_id: r.id.span(),
+                            expected: *previous + 1,
+                            actual: *r.id,
+                        });
+                    }
+                }
+            }
+            previous = Some(r.id);
+        }
+        non_monotone_route_ids
     }
 
     fn empty_routes(routes: &[Loc<Route>], vrp: &Vrp) -> BTreeMap<u32, EmptyRoute> {
@@ -208,6 +269,8 @@ impl SolutionDiagnostics {
             .chain(self.non_looping_routes.iter().map(Diagnostic::from))
             .chain(self.routes_over_capacity.iter().map(Diagnostic::from))
             .chain(self.empty_routes.iter().map(Diagnostic::from))
+            .chain(self.non_monotone_route_ids.iter().map(Diagnostic::from))
+            .chain(self.nodes_visited_repeatedly.iter().map(Diagnostic::from))
     }
 
     pub fn iter_batched<'a>(
@@ -239,6 +302,11 @@ impl SolutionDiagnostics {
         batch_list!(non_looping_routes, DiagnosticKind::NonLoopingRoute);
         batch_list!(routes_over_capacity, DiagnosticKind::EmptyRoute);
         batch_list!(empty_routes, DiagnosticKind::EmptyRoute);
+        batch_list!(non_monotone_route_ids, DiagnosticKind::NonMonotoneRouteId);
+        batch_list!(
+            nodes_visited_repeatedly,
+            DiagnosticKind::RepeatedlyVisitedNode
+        );
 
         objective
             .into_iter()
@@ -246,6 +314,8 @@ impl SolutionDiagnostics {
             .chain(non_looping_routes)
             .chain(routes_over_capacity)
             .chain(empty_routes)
+            .chain(non_monotone_route_ids)
+            .chain(nodes_visited_repeatedly)
     }
 }
 
@@ -272,6 +342,8 @@ enum DiagnosticKind {
     NonLoopingRoute,
     RouteOverCapacity,
     EmptyRoute,
+    NonMonotoneRouteId,
+    RepeatedlyVisitedNode,
 }
 impl DiagnosticKind {
     pub fn summary(&self, count: usize) -> String {
@@ -292,6 +364,12 @@ impl DiagnosticKind {
             DiagnosticKind::EmptyRoute => {
                 format!("{count} routes do not visit any nodes besides the depot.")
             }
+            DiagnosticKind::NonMonotoneRouteId => {
+                format!("{count} routes have unusual ids.")
+            }
+            DiagnosticKind::RepeatedlyVisitedNode => {
+                format!("{count} nodes are visited more than once.")
+            }
         }
     }
     pub fn severity(&self) -> Severity {
@@ -304,6 +382,8 @@ impl DiagnosticKind {
             Self::RouteOverCapacity => Severity::Error,
 
             Self::EmptyRoute => Severity::Warning,
+            Self::NonMonotoneRouteId => Severity::Warning,
+            Self::RepeatedlyVisitedNode => Severity::Warning,
         }
     }
 }
@@ -353,6 +433,12 @@ enum InnerDiagnostic<'a> {
         route_id: &'a u32,
         issue: &'a EmptyRoute,
     },
+    NonMonotoneRouteId {
+        issue: &'a NonMonotoneRouteId,
+    },
+    RepeatedlyVisitedNode {
+        issue: &'a RepeatedlyVisitedNode,
+    },
 }
 impl InnerDiagnostic<'_> {
     pub fn kind(&self) -> DiagnosticKind {
@@ -365,6 +451,8 @@ impl InnerDiagnostic<'_> {
             InnerDiagnostic::RouteOverCapacity { .. } => DiagnosticKind::RouteOverCapacity,
 
             InnerDiagnostic::EmptyRoute { .. } => DiagnosticKind::EmptyRoute,
+            InnerDiagnostic::NonMonotoneRouteId { .. } => DiagnosticKind::NonMonotoneRouteId,
+            InnerDiagnostic::RepeatedlyVisitedNode { .. } => DiagnosticKind::RepeatedlyVisitedNode,
         }
     }
     pub fn severity(&self) -> Severity {
@@ -393,6 +481,21 @@ impl InnerDiagnostic<'_> {
             InnerDiagnostic::EmptyRoute { route_id, .. } => {
                 format!("Route `{route_id}` does not visit any nodes (besides the depot).")
             }
+            InnerDiagnostic::NonMonotoneRouteId { issue } => match issue {
+                NonMonotoneRouteId::StartNotOne(_) => {
+                    "The id of the first route is expected to be 1.".to_string()
+                }
+                NonMonotoneRouteId::IdJump {
+                    expected, actual, ..
+                } => {
+                    format!("Route `{actual}` does not have the expected id `{expected}`.")
+                }
+            },
+            InnerDiagnostic::RepeatedlyVisitedNode { issue } => format!(
+                "Node `{}` is visited more than once ({} times).",
+                issue.node_id,
+                issue.from.len()
+            ),
         }
     }
     pub fn write_source(
@@ -430,6 +533,28 @@ impl InnerDiagnostic<'_> {
             InnerDiagnostic::EmptyRoute { issue, .. } => {
                 source.write_diagnostic_at(writer, severity, &self.message(), issue.indices_span)
             }
+            InnerDiagnostic::NonMonotoneRouteId {
+                issue: NonMonotoneRouteId::StartNotOne(span),
+            } => source.write_diagnostic_at(writer, severity, &self.message(), *span),
+            InnerDiagnostic::NonMonotoneRouteId {
+                issue:
+                    NonMonotoneRouteId::IdJump {
+                        previous_id,
+                        current_id,
+                        ..
+                    },
+            } => source.write_diagnostic_at_spans(
+                writer,
+                severity,
+                &self.message(),
+                [*previous_id, *current_id].into_iter(),
+            ),
+            InnerDiagnostic::RepeatedlyVisitedNode { issue } => source.write_diagnostic_at_spans(
+                writer,
+                severity,
+                &self.message(),
+                issue.from.iter().copied(),
+            ),
         }
     }
 }
@@ -461,6 +586,16 @@ impl<'a> From<(&'a u32, &'a RouteOverCapacity)> for InnerDiagnostic<'a> {
 impl<'a> From<(&'a u32, &'a EmptyRoute)> for InnerDiagnostic<'a> {
     fn from((route_id, issue): (&'a u32, &'a EmptyRoute)) -> Self {
         Self::EmptyRoute { route_id, issue }
+    }
+}
+impl<'a> From<&'a NonMonotoneRouteId> for InnerDiagnostic<'a> {
+    fn from(issue: &'a NonMonotoneRouteId) -> Self {
+        Self::NonMonotoneRouteId { issue }
+    }
+}
+impl<'a> From<&'a RepeatedlyVisitedNode> for InnerDiagnostic<'a> {
+    fn from(issue: &'a RepeatedlyVisitedNode) -> Self {
+        Self::RepeatedlyVisitedNode { issue }
     }
 }
 pub struct BatchedDiagnostic<'a> {
