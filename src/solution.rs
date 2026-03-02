@@ -160,6 +160,7 @@ impl Solution {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum SolutionContent {
     Parsed {
         objective: Loc<u64>,
