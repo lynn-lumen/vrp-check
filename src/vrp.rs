@@ -66,6 +66,37 @@ impl Vrp {
     pub fn hashed_id(&self) -> u64 {
         FixedHasher.hash_one(self)
     }
+
+    pub fn to_vrp_string(&self) -> String {
+        let mut result = String::new();
+        result.push_str(&format!("NAME : {}\n", self.meta.name));
+        for line in self.meta.comment.lines() {
+            result.push_str(&format!("COMMENT : {}\n", line));
+        }
+        result.push_str("TYPE : CVRP\n");
+        result.push_str(&format!("DIMENSION : {}\n", self.node_coords.len()));
+        result.push_str(&format!(
+            "EDGE_WEIGHT_TYPE : {}\n",
+            match self.edge_weight_type {
+                EdgeWeightType::Ceil => "CEIL_2D",
+                EdgeWeightType::Euclidian => "EUC_2D",
+                EdgeWeightType::Manhattan => "MAN_2D",
+            }
+        ));
+        result.push_str(&format!("CAPACITY : {}\n", self.capacity));
+        result.push_str("NODE_COORD_SECTION\n");
+        for n in self.node_coords.values() {
+            result.push_str(&format!("{} {} {}\n", n.kunden_nummer, n.x, n.y));
+        }
+        result.push_str("DEMAND_SECTION\n");
+        for n in self.node_coords.values() {
+            result.push_str(&format!("{} {}\n", n.kunden_nummer, n.demand));
+        }
+        result.push_str("DEPOT_SECTION\n");
+        result.push_str(&format!("\t{}\n\t-1\nEOF\n", self.depot));
+
+        result
+    }
 }
 impl Deref for Vrp {
     type Target = VrpInstance;

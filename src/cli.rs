@@ -3,6 +3,7 @@ use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     io::Error,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::Command,
     sync::RwLock,
@@ -63,6 +64,15 @@ pub enum CommandAction {
 
         #[command(flatten)]
         solver: SolverArgs,
+    },
+    Downsample {
+        /// The path to the instance.
+        instance: PathBuf,
+
+        /// The increments between each downsampled node counts.
+        /// e.g. an increment of 100 will produce instances with 100, 200, ... nodes.
+        #[arg(long)]
+        increment: NonZeroUsize,
     },
 }
 

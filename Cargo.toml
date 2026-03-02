@@ -31,3 +31,4 @@ plotters = "0.3.7"
 
 # Util
 thiserror = "2.0.18"
+rand = "0.10.0"

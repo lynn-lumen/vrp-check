@@ -216,12 +216,22 @@ fn spawn_process(
             // Check whether the child has exited
             match child.try_wait() {
                 Ok(Some(exit_status)) => {
-                    if !string_buffer.is_empty() {
-                        let _ = sender.send(ChildProcessEvent::StdOut {
-                            line: string_buffer,
-                            received_at,
-                        });
+                    let mut buffer = vec![];
+                    if let Ok(n) = std_out.read_to_end(&mut buffer) {
+                        let new_text = String::from_utf8_lossy(&buffer[0..n]);
+                        string_buffer.push_str(&new_text);
+                    };
+                    let received_at = Instant::now();
+                    while let Some(linebreak) = string_buffer.find('\n') {
+                        let _ = sender
+                            .send(ChildProcessEvent::StdOut {
+                                line: string_buffer[..linebreak].to_owned(),
+                                received_at,
+                            })
+                            .is_err();
+                        string_buffer = string_buffer[linebreak + 1..].to_owned();
                     }
+
                     let _ = sender.send(ChildProcessEvent::Exit {
                         exit_status,
                         at: Instant::now(),

@@ -5,7 +5,8 @@
 #![feature(new_range_api)]
 #![feature(btree_set_entry)]
 use clap::Parser;
-use std::{path::PathBuf, sync::LazyLock};
+use rand::RngExt;
+use std::{num::NonZeroUsize, path::PathBuf, sync::LazyLock};
 
 use crate::{
     app::Solutions,
@@ -55,6 +56,10 @@ fn main() -> Result<(), std::io::Error> {
             max_node_count,
             solver,
         } => bench(instances, samples, max_node_count, solver),
+        CommandAction::Downsample {
+            instance,
+            increment,
+        } => downsample(instance, increment),
     }
 }
 
@@ -100,5 +105,36 @@ fn view_instance(instance: PathBuf, solutions: bool) -> std::io::Result<()> {
 
     let child = ChildProcessWatcher::new_unconnected();
     crate::app::run_app(vrp, solutions, child);
+    Ok(())
+}
+
+fn downsample(instance: PathBuf, increment: NonZeroUsize) -> std::io::Result<()> {
+    let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
+    let increment = increment.get();
+
+    let target_dir = instance.with_extension("");
+    std::fs::create_dir_all(&target_dir)?;
+
+    let mut target_size = increment;
+    let mut rng = rand::rng();
+    while target_size <= vrp.node_coords.len() {
+        let mut vrp = vrp.clone();
+        let mut node_ids: Vec<_> = vrp.node_coords.keys().copied().collect();
+        while vrp.node_coords.len() > target_size {
+            let index = rng.random_range(0..node_ids.len());
+            if node_ids[index] != vrp.depot {
+                let id = node_ids.remove(index);
+                vrp.node_coords.remove(&id);
+            }
+        }
+        vrp.meta.comment.push_str("\ndownsampled by Lynn");
+
+        std::fs::write(
+            target_dir.join(format!("down-{target_size}.vrp")),
+            vrp.to_vrp_string(),
+        )?;
+
+        target_size += increment;
+    }
     Ok(())
 }
