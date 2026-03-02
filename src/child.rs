@@ -6,6 +6,7 @@ use std::{
     process::{Command, ExitStatus, Stdio},
     sync::mpsc::{Receiver, channel},
     thread,
+    time::{Duration, Instant},
 };
 
 use bevy::ecs::resource::Resource;
@@ -18,6 +19,9 @@ pub struct ChildProcessWatcher {
     buffer: String,
     exit_status: Option<ExitStatus>,
 
+    exit_time: Option<Instant>,
+    comment_times: Vec<(String, Instant)>,
+
     command: Option<String>,
 }
 impl ChildProcessWatcher {
@@ -26,6 +30,8 @@ impl ChildProcessWatcher {
             receiver: None,
             buffer: String::new(),
             exit_status: None,
+            comment_times: vec![],
+            exit_time: None,
             command: None,
         }
     }
@@ -53,6 +59,8 @@ impl ChildProcessWatcher {
             receiver: Some(receiver),
             buffer: String::new(),
             exit_status: None,
+            comment_times: vec![],
+            exit_time: None,
             command: Some(command_str),
         })
     }
@@ -74,18 +82,22 @@ impl ChildProcessWatcher {
         if let Some(receiver) = &self.receiver {
             for event in receiver.try_iter() {
                 match event {
-                    ChildProcessEvent::StdOut(out) => {
-                        if out.trim().is_empty() {
+                    ChildProcessEvent::StdOut { line, received_at } => {
+                        if line.starts_with("COMMENT") {
+                            self.comment_times.push((line.clone(), received_at));
+                        }
+                        if line.trim().is_empty() {
                             pending.push(Solution::parse(self.buffer.clone(), vrp));
                             self.buffer.clear();
                         } else {
-                            self.buffer.push_str(&out);
+                            self.buffer.push_str(&line);
                             self.buffer.push('\n');
                         }
                     }
                     ChildProcessEvent::Error(err) => eprintln!("Internal error: {err}"),
-                    ChildProcessEvent::Exit(exit_status) => {
+                    ChildProcessEvent::Exit { exit_status, at } => {
                         self.exit_status = Some(exit_status);
+                        self.exit_time = Some(at);
                         if !self.buffer.trim().is_empty() {
                             pending.push(Solution::parse(self.buffer.clone(), vrp));
                             self.buffer.clear();
@@ -100,6 +112,15 @@ impl ChildProcessWatcher {
 
     pub fn command(&self) -> Option<&str> {
         self.command.as_deref()
+    }
+
+    pub fn comment_times(&self) -> &[(String, Instant)] {
+        &self.comment_times
+    }
+
+    pub fn exit_time(&self) -> Instant {
+        self.exit_time
+            .unwrap_or(Instant::now() + Duration::from_hours(24 * 365))
     }
 }
 #[derive(Debug, Clone, Copy)]
@@ -122,8 +143,14 @@ impl Display for ChildProcessStatus {
 
 #[derive(Debug)]
 enum ChildProcessEvent {
-    StdOut(String),
-    Exit(ExitStatus),
+    StdOut {
+        line: String,
+        received_at: Instant,
+    },
+    Exit {
+        exit_status: ExitStatus,
+        at: Instant,
+    },
     Error(Error),
 }
 
@@ -170,11 +197,13 @@ fn spawn_process(
             }
 
             // Check for lines and send them
+            let received_at = Instant::now();
             while let Some(linebreak) = string_buffer.find('\n') {
                 send_err |= sender
-                    .send(ChildProcessEvent::StdOut(
-                        string_buffer[..linebreak].to_owned(),
-                    ))
+                    .send(ChildProcessEvent::StdOut {
+                        line: string_buffer[..linebreak].to_owned(),
+                        received_at,
+                    })
                     .is_err();
                 string_buffer = string_buffer[linebreak + 1..].to_owned();
             }
@@ -188,9 +217,15 @@ fn spawn_process(
             match child.try_wait() {
                 Ok(Some(exit_status)) => {
                     if !string_buffer.is_empty() {
-                        let _ = sender.send(ChildProcessEvent::StdOut(string_buffer));
+                        let _ = sender.send(ChildProcessEvent::StdOut {
+                            line: string_buffer,
+                            received_at,
+                        });
                     }
-                    let _ = sender.send(ChildProcessEvent::Exit(exit_status));
+                    let _ = sender.send(ChildProcessEvent::Exit {
+                        exit_status,
+                        at: Instant::now(),
+                    });
                     break;
                 }
                 Ok(None) => (),

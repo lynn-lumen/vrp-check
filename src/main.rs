@@ -71,14 +71,14 @@ fn verify(
     loop {
         match child.status() {
             ChildProcessStatus::Completed(_status) => {
-                solutions.add_many(child.read_solutions(&vrp));
+                solutions.add_many(child.read_solutions(&vrp), true);
                 break;
             }
             ChildProcessStatus::NotConnected => {
                 break;
             }
             _ => {
-                solutions.add_many(child.read_solutions(&vrp));
+                solutions.add_many(child.read_solutions(&vrp), true);
             }
         }
         if gui_condition.show(solutions.state()) {

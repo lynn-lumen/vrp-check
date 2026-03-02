@@ -1,4 +1,4 @@
-use std::{io::Write, ops::Range, path::PathBuf, time::Instant};
+use std::{collections::HashMap, io::Write, ops::Range, path::{Path, PathBuf}, time::{Duration, Instant}};
 
 use owo_colors::OwoColorize;
 use plotters::{
@@ -7,10 +7,7 @@ use plotters::{
 };
 
 use crate::{
-    SETTINGS,
-    cli::SolverArgs,
-    solution::Solution,
-    vrp::{EdgeWeightType, Vrp},
+    SETTINGS, app::Solutions, child::{ChildProcessStatus, ChildProcessWatcher}, cli::SolverArgs, vrp::{EdgeWeightType, Vrp}
 };
 
 pub fn bench(
@@ -32,7 +29,6 @@ pub fn bench(
                 continue;
             }
         };
-		let vrp_id = vrp.hashed_id();
         if vrp.node_coords.len() > max_node_count && max_node_count != 0 {
             continue;
         }
@@ -40,33 +36,13 @@ pub fn bench(
         println!("Benching {:?}", p.path());
         let mut timings = vec![];
         for _i in 0..samples {
-            let (mut command, _) = SETTINGS.solver_command(solver.solver.clone(), solver.solver_args.clone(), &p.path())?;
-
             print!("\tStarting run...   ");
 			std::io::stdout().flush()?;
-            let start = Instant::now();
-            let output = command.output()?;
-            let duration = Instant::now().duration_since(start);
-            if !output.status.success() {
-                eprintln!(
-                    "\nSolver exited with {} after {:?}, stderr: {}",
-                    output.status.red(),
-                    duration,
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                continue;
-            }
-            let solution =
-                Solution::parse(String::from_utf8_lossy(&output.stdout).to_string(), &vrp);
-			if solution.state().is_ok() {
-				timings.push(duration);
-				SETTINGS.update_bks(vrp_id, solution.objective().unwrap());
-			} else {
-				println!();
-				solution.print_diagnostics()?;	
+            let bench = bench_program(solver.clone(), &p.path(), &vrp)?;
+			if let Some(bench) = bench {
+				timings.push(bench.total);
 			}
-			solution.print_summary(Some(duration));
-			}
+		}
         timings.sort();
         let timings = timings.iter().map(|t| t.as_millis() as f64).collect();
         measurements.push(Measurements {
@@ -80,6 +56,56 @@ pub fn bench(
     measurements.sort_by_key(|m| m.n);
     let measurements = MeasurementCollection { measurements };
     generate_plot(measurements, samples).map_err(std::io::Error::other)
+}
+
+fn bench_program(solver: SolverArgs, instance: &Path, vrp: &Vrp) -> std::io::Result<Option<BenchResult>> {
+	let mut child = ChildProcessWatcher::new_from_command(solver, instance, vrp.hashed_id())?;
+    let mut solutions = Solutions::default();
+
+	let start = Instant::now();
+    loop {
+        match child.status() {
+            ChildProcessStatus::Completed(_status) => {
+                solutions.add_many(child.read_solutions(vrp), false);
+                break;
+            }
+            ChildProcessStatus::NotConnected => {
+                break;
+            }
+            _ => {
+                solutions.add_many(child.read_solutions(vrp), false);
+            }
+        }
+    }
+	let comments: HashMap<_, _> = child.comment_times().iter().map(|(comment, time)| (comment.trim_start_matches("COMMENT").trim().to_owned(), time.duration_since(start))).collect();
+	let total = child.exit_time().duration_since(start);
+
+	let ChildProcessStatus::Completed(status) = child.status() else {panic!()};
+	if !status.success() {
+		eprintln!(
+			"\nSolver exited with {} after {:?}",
+			status.red(),
+			total,
+		);
+	}
+	if solutions.solutions.len() > 1 {
+		println!("{} solutions {}", "multiple".red().bold(), format!("(generated in {total:?})").dimmed());
+		return Ok(None);
+	}
+	for solution in solutions.solutions.iter() {
+		if solutions.state().is_ok() {
+			SETTINGS.update_bks(vrp.hashed_id(), solution.objective().unwrap());
+		} else {
+			println!();
+			solution.print_diagnostics()?;	
+			return Ok(None);
+		}
+		solution.print_summary(Some(total));
+	}
+	Ok(Some(BenchResult{
+		comments,
+		total
+	}))
 }
 
 fn generate_plot(
@@ -222,4 +248,10 @@ impl Measurements {
             ))
         }
     }
+}
+
+#[derive(Debug, Clone)]
+struct BenchResult {
+	total: Duration,
+	comments: HashMap<String, Duration>,
 }

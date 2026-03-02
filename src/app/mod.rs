@@ -51,7 +51,7 @@ pub fn run_app(vrp: Vrp, solutions: Solutions, process: ChildProcessWatcher) {
 #[derive(Debug, Clone, Default, Resource)]
 pub struct Solutions {
     vrp_id: u64,
-    solutions: Vec<Solution>,
+    pub solutions: Vec<Solution>,
     optimum: Option<u64>,
 }
 impl Solutions {
@@ -78,11 +78,14 @@ impl Solutions {
         for (i, line) in source.lines().enumerate() {
             if line.trim().is_empty() {
                 if line.trim().is_empty() {
-                    sol.add(Solution::parse_with_offset(
-                        buffer.clone(),
-                        vrp,
-                        start_line.unwrap_or_default(),
-                    ));
+                    sol.add(
+                        Solution::parse_with_offset(
+                            buffer.clone(),
+                            vrp,
+                            start_line.unwrap_or_default(),
+                        ),
+                        true,
+                    );
                     buffer.clear();
                     start_line = None;
                 } else {
@@ -98,14 +101,16 @@ impl Solutions {
         Some(sol)
     }
 
-    pub fn add_many(&mut self, solutions: Vec<Solution>) {
+    pub fn add_many(&mut self, solutions: Vec<Solution>, print: bool) {
         for s in solutions {
-            self.add(s);
+            self.add(s, print);
         }
     }
-    pub fn add(&mut self, solution: Solution) {
-        solution.print_diagnostics().unwrap();
-        solution.print_summary(None);
+    pub fn add(&mut self, solution: Solution, print: bool) {
+        if print {
+            solution.print_diagnostics().unwrap();
+            solution.print_summary(None);
+        }
         if let Some(obj) = solution.objective()
             && solution.state().is_ok()
         {
@@ -176,7 +181,7 @@ fn update_child_process(
     mut process: NonSendMut<ChildProcessWatcher>,
     mut solutions: ResMut<Solutions>,
 ) {
-    solutions.add_many(process.read_solutions(&vrp));
+    solutions.add_many(process.read_solutions(&vrp), true);
 }
 
 fn draw_gizmos(
