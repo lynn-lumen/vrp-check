@@ -54,17 +54,30 @@ impl Solution {
         let mut lines = layout.lines();
 
         let mut errors = vec![];
-        let objective = match objective(lines.next().unwrap()) {
-            Ok(obj) => Some(obj),
-            Err(err) => {
-                errors.push(err);
+        let mut objective_line = lines.next();
+        while objective_line.is_some_and(|line| line.starts_with("COMMENT")) {
+            objective_line = lines.next();
+        }
+        let objective = objective_line
+            .map(|line| match objective(line) {
+                Ok(obj) => Some(obj),
+                Err(err) => {
+                    errors.push(err);
+                    None
+                }
+            })
+            .unwrap_or_else(|| {
+                errors.push(Loc::new(ParseSolutionError::MissingObjective, layout.end()));
                 None
-            }
-        };
+            });
+
         let mut routes = vec![];
         for line in lines {
             if line.trim().is_empty() {
                 break;
+            }
+            if line.trim().starts_with("COMMENT") {
+                continue;
             }
             match route(line) {
                 Ok(route) => routes.push(route),

@@ -95,6 +95,7 @@ fn bench_program(
         .comment_times()
         .iter()
         .map(|(comment, time)| {
+            // println!("Comment {comment:?} after {:?}", time.duration_since(start));
             (
                 comment.trim_start_matches("COMMENT").trim().to_owned(),
                 time.duration_since(start),
@@ -130,83 +131,6 @@ fn bench_program(
     Ok(Some(BenchResult { comments, total }))
 }
 
-/*
-fn generate_plot(
-    measurements: Measurements,
-    samples: usize,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let plot_file = SETTINGS
-        .benchmark_dir()?
-        .join(format!(
-            "{}.svg",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_secs()
-        ));
-
-    let title = "Benchmark of vrp-solver";
-    let root = SVGBackend::new(&plot_file, (1200, 800)).into_drawing_area();
-    root.fill(&WHITE)?;
-    let mut chart = ChartBuilder::on(&root)
-        .caption(title, 40)
-        .margin(5)
-        .margin_bottom(50)
-        .set_left_and_bottom_label_area_size(50)
-        .build_cartesian_2d(measurements.x_range(), measurements.y_range())?;
-    chart
-        .configure_mesh()
-        .x_desc("Nodes")
-        .y_desc("Time [ms]")
-        .draw()?;
-    chart.draw_series(measurements.measurements.iter().flat_map(|m| m.candle()))?;
-
-    chart
-        .draw_series(LineSeries::new(
-            measurements
-                .measurements
-                .iter()
-                .filter(|m| m.edge_weight_type == EdgeWeightType::Euclidian)
-                .flat_map(|m| Some((m.n as f64, m.mean()?))),
-            &BLUE,
-        ))?
-        .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], BLUE))
-        .label("Euclidian");
-    chart
-        .draw_series(LineSeries::new(
-            measurements
-                .measurements
-                .iter()
-                .filter(|m| m.edge_weight_type == EdgeWeightType::Ceil)
-                .flat_map(|m| Some((m.n as f64, m.mean()?))),
-            &GREEN,
-        ))?
-        .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], GREEN))
-        .label("Ceil");
-    chart
-        .draw_series(LineSeries::new(
-            measurements
-                .measurements
-                .iter()
-                .filter(|m| m.edge_weight_type == EdgeWeightType::Manhattan)
-                .flat_map(|m| Some((m.n as f64, m.mean()?))),
-            &RED,
-        ))?
-        .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], RED))
-        .label("Manhattan");
-    chart.configure_series_labels().position(SeriesLabelPosition::UpperLeft).margin(10).background_style(WHITE).border_style(BLACK).draw()?;
-
-    let (w, h) = root.dim_in_pixel();
-    root.draw(
-        &Text::new(format!("This benchmark uses {samples} samples per instance and includes instances with up to {} nodes.", measurements.measurements.iter().map(|m| m.n).max().unwrap_or_default()),
-        (w as i32 / 2, h as i32 - 30),
-        15.into_text_style(&root).color(&BLACK.mix(0.5)).pos(Pos::new(HPos::Center, VPos::Center))))?;
-
-    std::fs::create_dir_all(plot_file.parent().unwrap())?;
-    root.present().expect("Failed to save plot");
-    println!("Saved the benchmark at {:?}", plot_file);
-    Ok(())
-}*/
-
 #[derive(Debug, Clone, Default)]
 struct MeasurementCollection {
     euclidian: Measurements,
@@ -215,6 +139,9 @@ struct MeasurementCollection {
 }
 impl MeasurementCollection {
     fn insert(&mut self, edge_weight_type: EdgeWeightType, measurement: Measurement) {
+        if measurement.timings.is_empty() {
+            return;
+        }
         self.measurements_mut(edge_weight_type).push(measurement)
     }
 
@@ -296,6 +223,10 @@ impl Measurements {
         file: PathBuf,
         samples: usize,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        if self.measurements.is_empty() {
+            return Ok(());
+        }
+
         let y_range = self.y_range();
         let (y_range, y_map, y_unit): (_, Box<dyn Fn(Duration) -> f64>, _) =
             if y_range.end > Duration::from_secs(5) {
@@ -334,6 +265,19 @@ impl Measurements {
             ))?
             .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], BLACK))
             .label("Total");
+
+        let labels = self.labels();
+        for (i, l) in labels.iter().enumerate() {
+            let color = PALETTE[i % PALETTE.len()];
+            let color = RGBColor(color.0, color.1, color.2);
+            chart
+                .draw_series(LineSeries::new(
+                    self.values(Some(*l)).map(|(n, y)| (n, y_map(y))),
+                    &color,
+                ))?
+                .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], color))
+                .label(l.to_owned());
+        }
 
         chart
             .configure_series_labels()
@@ -374,6 +318,7 @@ impl Measurement {
             Some(times.iter().fold(Duration::ZERO, |acc, v| acc + *v) / times.len() as u32)
         }
     }
+    #[allow(unused)]
     pub fn std_dev(&self, label: Option<&str>) -> Option<Duration> {
         let mean = self.mean(label).map(|d| d.as_nanos())?;
         let times: Vec<_> = self
@@ -439,3 +384,26 @@ impl BenchResult {
         }
     }
 }
+
+const PALETTE: [(u8, u8, u8); 20] = [
+    (31, 119, 180),
+    (214, 39, 40),
+    (44, 160, 44),
+    (255, 127, 14),
+    (148, 103, 189),
+    (140, 86, 75),
+    (227, 119, 194),
+    (127, 127, 127),
+    (188, 189, 34),
+    (23, 190, 207),
+    (255, 187, 120),
+    (174, 199, 232),
+    (152, 223, 138),
+    (255, 152, 150),
+    (197, 176, 213),
+    (196, 156, 148),
+    (247, 182, 210),
+    (199, 199, 199),
+    (219, 219, 141),
+    (158, 218, 229),
+];

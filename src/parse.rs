@@ -195,6 +195,15 @@ impl SourceLayout {
         })
     }
 
+    pub fn end(&self) -> Span {
+        let line = self.lines.len() - 1;
+        let column = self.lines[line].end;
+        Span {
+            start: Position::new(self.offset + line, column),
+            end: Position::new(self.offset + line, column),
+        }
+    }
+
     fn line_range(&self) -> Range<usize> {
         Range {
             start: self.offset,
