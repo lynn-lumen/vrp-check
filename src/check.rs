@@ -322,7 +322,7 @@ impl SolutionDiagnostics {
 fn dist_euc_2d(a: &NodeCoord, b: &NodeCoord) -> u64 {
     let dx = a.x.abs_diff(b.x) as f64;
     let dy = a.y.abs_diff(b.y) as f64;
-    (dx * dx + dy * dy).sqrt().round() as u64
+    (dx * dx + dy * dy).sqrt().floor() as u64
 }
 fn dist_ceil_2d(a: &NodeCoord, b: &NodeCoord) -> u64 {
     let dx = a.x.abs_diff(b.x) as f64;
