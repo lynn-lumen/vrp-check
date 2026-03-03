@@ -312,7 +312,7 @@ impl Measurement {
 
     pub fn mean(&self, label: Option<&str>) -> Option<Duration> {
         let times: Vec<_> = self.timings.iter().flat_map(|t| t.get(label)).collect();
-        if self.timings.is_empty() {
+        if times.is_empty() {
             None
         } else {
             Some(times.iter().fold(Duration::ZERO, |acc, v| acc + *v) / times.len() as u32)
