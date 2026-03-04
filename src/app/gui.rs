@@ -26,7 +26,6 @@ impl Plugin for GuiPlugin {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_egui(
     mut contexts: EguiContexts,
     mut visible_solution: ResMut<VisibleSolution>,

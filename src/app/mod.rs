@@ -12,10 +12,12 @@ use crate::{
     vrp::Vrp,
 };
 use bevy::{
+    camera::visibility::RenderLayers,
     math::bounding::{Aabb2d, BoundingVolume},
     platform::collections::HashMap,
     prelude::*,
 };
+use bevy_egui::{EguiGlobalSettings, PrimaryEguiContext};
 use bevy_pancam::{PanCam, PanCamPlugin};
 
 mod gui;
@@ -45,6 +47,7 @@ pub fn run_app(vrp: Vrp, solutions: Solutions, process: ChildProcessWatcher) {
                     .or(resource_changed::<Theme>),
             ),
         )
+        .add_systems(PostUpdate, copy_cam)
         .run();
 }
 
@@ -145,7 +148,14 @@ enum VisibleSolution {
     Fixed(usize),
 }
 
-fn setup(mut commands: Commands, vrp: Res<Vrp>) {
+#[derive(Debug, Clone, Copy, Component)]
+struct CopyCam;
+#[derive(Debug, Clone, Copy, Component)]
+struct MainCam;
+
+fn setup(mut commands: Commands, mut egui_settings: ResMut<EguiGlobalSettings>, vrp: Res<Vrp>) {
+    egui_settings.auto_create_primary_context = false;
+
     let mut min = UVec2::MAX;
     let mut max = UVec2::MIN;
     for n in vrp.node_coords.values() {
@@ -167,13 +177,47 @@ fn setup(mut commands: Commands, vrp: Res<Vrp>) {
             ..OrthographicProjection::default_2d()
         }),
         Camera2d,
+        Camera {
+            clear_color: ClearColorConfig::None,
+            order: 1,
+            ..Default::default()
+        },
+        RenderLayers::layer(0),
         PanCam {
             min_scale: 0.05,
             max_scale: 10.0,
             ..Default::default()
         },
+        MainCam,
+        PrimaryEguiContext,
         Transform::from_translation(bounds.center().extend(0.0)),
     ));
+    commands.spawn((
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: bevy::camera::ScalingMode::FixedVertical {
+                viewport_height: radius,
+            },
+            ..OrthographicProjection::default_2d()
+        }),
+        Camera2d,
+        Camera {
+            order: 0,
+            ..Default::default()
+        },
+        RenderLayers::layer(1),
+        CopyCam,
+    ));
+}
+
+#[allow(clippy::type_complexity)]
+fn copy_cam(
+    mut copy_cam: Single<(&mut Projection, &mut Transform), With<CopyCam>>,
+    main_cam: Single<(&Projection, &Transform), (Without<CopyCam>, With<MainCam>)>,
+) {
+    let (main_proj, main_transform) = *main_cam;
+
+    *copy_cam.0 = main_proj.clone();
+    *copy_cam.1 = *main_transform;
 }
 
 fn update_child_process(
@@ -184,6 +228,7 @@ fn update_child_process(
     solutions.add_many(process.read_solutions(&vrp), true);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_gizmos(
     mut commands: Commands,
     mut gizmos: ResMut<Assets<GizmoAsset>>,
@@ -191,9 +236,14 @@ fn draw_gizmos(
     visible: Res<VisibleSolution>,
     solutions: Res<Solutions>,
     theme: Res<Theme>,
-    mut handle: Local<Option<Handle<GizmoAsset>>>,
+    mut depot_handle: Local<Option<Handle<GizmoAsset>>>,
+    mut line_handle: Local<Option<Handle<GizmoAsset>>>,
 ) {
-    let mut gizmo = GizmoAsset::default();
+    const LINE_Z: f32 = -1.0;
+    const DEPOT_Z: f32 = 1.0;
+
+    let mut depot_gizmo = GizmoAsset::default();
+    let mut line_gizmo = GizmoAsset::default();
     let routes = {
         let solution = match *visible {
             VisibleSolution::Latest => solutions
@@ -213,22 +263,42 @@ fn draw_gizmos(
     };
     for r in routes.into_iter().flatten() {
         for [a, b] in r.indices.array_windows() {
-            let color = if **a == vrp.depot || **b == vrp.depot {
-                theme.colors().depot_line
+            let (gizmo, color, z) = if **a == vrp.depot || **b == vrp.depot {
+                (&mut depot_gizmo, theme.colors().depot_line, DEPOT_Z)
             } else {
-                theme.colors().line
+                (&mut line_gizmo, theme.colors().line, LINE_Z)
             };
-            gizmo.line_2d(vrp.node_coord(**a), vrp.node_coord(**b), color);
+            gizmo.line(
+                vrp.node_coord(**a).extend(z),
+                vrp.node_coord(**b).extend(z),
+                color,
+            );
         }
     }
-    if let Some(asset_id) = handle.deref() {
-        let _ = gizmos.insert(asset_id.id(), gizmo);
+    if let Some(asset_id) = depot_handle.deref() {
+        let _ = gizmos.insert(asset_id.id(), depot_gizmo);
     } else {
-        *handle = Some(gizmos.add(gizmo));
-        commands.spawn(Gizmo {
-            handle: handle.clone().unwrap(),
-            depth_bias: 1.0,
-            ..Default::default()
-        });
+        *depot_handle = Some(gizmos.add(depot_gizmo));
+        commands.spawn((
+            Gizmo {
+                handle: depot_handle.clone().unwrap(),
+                depth_bias: 1.0,
+                ..Default::default()
+            },
+            RenderLayers::layer(1),
+        ));
+    }
+    if let Some(asset_id) = line_handle.deref() {
+        let _ = gizmos.insert(asset_id.id(), line_gizmo);
+    } else {
+        *line_handle = Some(gizmos.add(line_gizmo));
+        commands.spawn((
+            Gizmo {
+                handle: line_handle.clone().unwrap(),
+                depth_bias: -1.0,
+                ..Default::default()
+            },
+            RenderLayers::layer(1),
+        ));
     }
 }
