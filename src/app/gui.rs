@@ -104,10 +104,11 @@ fn show_solutions(
     if solutions.solutions.is_empty() {
         ui.label("No solutions yet");
     } else {
+        show_solutions_bar_chart(ui, solutions, theme);
+        ui.separator();
         for (i, solution) in solutions.solutions.iter().enumerate() {
             show_solution(solution, i, visible, ui, theme);
         }
-        show_solutions_bar_chart(ui, solutions, theme);
     }
 }
 fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
