@@ -42,7 +42,7 @@ impl Ord for Span {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Line(usize);
+pub struct Line(usize);
 impl From<usize> for Line {
     fn from(value: usize) -> Self {
         Self(value)

@@ -1,10 +1,10 @@
 use owo_colors::OwoColorize;
-use std::{fmt::Display, num::ParseIntError, time::Duration};
+use std::{fmt::Display, num::ParseIntError, path::PathBuf, range::Range, time::Duration};
 use thiserror::Error;
 
 use crate::{
     check::{Diagnostic, SolutionDiagnostics},
-    parse::{Loc, SourceLayout, Span},
+    parse::{Line, Loc, SourceLayout, Span},
     vrp::Vrp,
 };
 
@@ -301,4 +301,80 @@ pub enum ParseSolutionError {
 
     #[error("The token '{0}' is not expected here. {1} was expected.")]
     UnexpectedToken(String, &'static str),
+}
+
+#[derive(Debug, Clone, Default)]
+struct SolutionCollection {
+    source: SourceLayout2,
+    solutions: Vec<Solution>,
+
+    current_solution_start: Option<Line>,
+}
+impl SolutionCollection {
+    pub fn from_completed(source: String, vrp: &Vrp) -> Self {
+        let mut me = Self::default();
+        for line in source.lines() {
+            me.add_line(line, vrp);
+        }
+        me
+    }
+
+    pub fn add_line(&mut self, line: &str, vrp: &Vrp) {
+        self.source.push_line(line);
+        if let Some(start) = self.current_solution_start
+            && is_terminating_line(line)
+        {
+            self.parse(start, vrp);
+        };
+        if self.current_solution_start.is_none() && is_solution_line(line) {
+            self.current_solution_start = Some(self.source.last_line());
+        }
+    }
+
+    fn parse(&mut self, start_line: Line, vrp: &Vrp) {
+        self.current_solution_start = None;
+        self.solutions.push(Solution::parse(
+            self.source.iter_lines_from(start_line),
+            vrp,
+        ));
+    }
+}
+
+fn is_solution_line(line: &str) -> bool {
+    !is_non_solution_line(line)
+}
+fn is_non_solution_line(line: &str) -> bool {
+    let is_bench_line = line.starts_with("BENCH-LABEL");
+    let is_comment_line = line.starts_with("COMMENT");
+    let is_terminating_line = is_terminating_line(line);
+    is_bench_line || is_comment_line || is_terminating_line
+}
+fn is_terminating_line(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
+#[derive(Debug, Clone, Default)]
+struct SourceLayout2 {
+    file: Option<PathBuf>,
+    source: String,
+    lines: Vec<Range<usize>>,
+}
+impl SourceLayout2 {
+    pub fn push_line(&mut self, line: &str) {
+        if !self.source.is_empty() {
+            self.source.push('\n');
+        }
+        self.lines.push(Range {
+            start: self.source.len(),
+            end: self.source.len() + line.len(),
+        });
+        self.source.push_str(line);
+    }
+    pub fn iter_lines_from(&self, start_line: Line) -> impl Iterator<Item = Loc<&str>> {
+        todo!()
+    }
+
+    pub fn last_line(&self) -> Line {
+        Line::from(self.lines.len().saturating_sub(1))
+    }
 }
