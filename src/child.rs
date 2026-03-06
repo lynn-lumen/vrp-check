@@ -11,7 +11,12 @@ use std::{
 
 use bevy::ecs::resource::Resource;
 
-use crate::{SETTINGS, cli::SolverArgs, solution::Solution, vrp::Vrp};
+use crate::{
+    SETTINGS,
+    cli::SolverArgs,
+    solution::{Solution, SolutionCollection},
+    vrp::Vrp,
+};
 
 #[derive(Debug, Resource)]
 pub struct ChildProcessWatcher {
@@ -75,6 +80,24 @@ impl ChildProcessWatcher {
         } else {
             ChildProcessStatus::Receiving
         }
+    }
+
+    pub fn add_lines_to(&mut self, solutions: &mut SolutionCollection, vrp: &Vrp) {
+        if let Some(receiver) = &self.receiver {
+            for event in receiver.try_iter() {
+                match event {
+                    ChildProcessEvent::StdOut { line, received_at } => {
+                        solutions.add_line(&line, vrp);
+                    }
+                    ChildProcessEvent::Error(err) => eprintln!("Internal error: {err}"),
+                    ChildProcessEvent::Exit { exit_status, at } => {
+                        self.exit_status = Some(exit_status);
+                        self.exit_time = Some(at);
+                        solutions.finish(vrp);
+                    }
+                }
+            }
+        };
     }
 
     pub fn read_solutions(&mut self, vrp: &Vrp) -> Vec<Solution> {

@@ -14,7 +14,7 @@ use crate::{
     app::{Selection, Solutions, VisibleSolution, theme::Theme},
     check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
-    parse::{Loc, Severity},
+    parsing::{Loc, Severity},
     solution::{ParseSolutionError, Route, Solution, SolutionContent, SolutionState},
     vrp::Vrp,
 };

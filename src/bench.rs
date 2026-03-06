@@ -123,7 +123,7 @@ fn bench_program(
             SETTINGS.update_bks(vrp.hashed_id(), solution.objective().unwrap());
         } else {
             println!();
-            solution.print_diagnostics()?;
+            solution.print_diagnostics(todo!())?;
             return Ok(None);
         }
         solution.print_summary(Some(total));

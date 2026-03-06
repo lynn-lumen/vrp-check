@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, io::Write};
 
 use crate::{
-    parse::{Loc, Severity, SourceLayout, Span},
+    parsing::{Loc, Severity, SourceLayout, Span},
     solution::{ParseSolutionError, Route, SolutionState},
     vrp::{EdgeWeightType, NodeCoord, Vrp},
 };

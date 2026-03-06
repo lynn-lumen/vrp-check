@@ -1,10 +1,10 @@
 use owo_colors::OwoColorize;
-use std::{fmt::Display, num::ParseIntError, path::PathBuf, range::Range, time::Duration};
+use std::{fmt::Display, num::ParseIntError, time::Duration};
 use thiserror::Error;
 
 use crate::{
     check::{Diagnostic, SolutionDiagnostics},
-    parse::{Line, Loc, SourceLayout, Span},
+    parsing::{Line, Loc, SourceLayout, SourceLayout2, Span},
     vrp::Vrp,
 };
 
@@ -42,7 +42,6 @@ impl Display for SolutionState {
 
 #[derive(Debug, Clone)]
 pub struct Solution {
-    source_layout: SourceLayout,
     pub content: SolutionContent,
 }
 impl Solution {
@@ -86,7 +85,57 @@ impl Solution {
         }
 
         Solution {
-            source_layout: layout,
+            content: if errors.is_empty() {
+                let objective = objective.unwrap();
+                SolutionContent::Parsed {
+                    diagnostics: SolutionDiagnostics::diagnose(&objective, &routes, vrp),
+                    objective,
+                    routes,
+                }
+            } else {
+                SolutionContent::Unparsable { errors }
+            },
+        }
+    }
+
+    fn parse_lines<'a>(
+        mut lines: impl Iterator<Item = Loc<&'a str>>,
+        end: Span,
+        vrp: &Vrp,
+    ) -> Self {
+        let mut errors = vec![];
+        let mut objective_line = lines.next();
+        while objective_line.is_some_and(|line| line.starts_with("COMMENT")) {
+            objective_line = lines.next();
+        }
+        let objective = objective_line
+            .map(|line| match objective(line) {
+                Ok(obj) => Some(obj),
+                Err(err) => {
+                    errors.push(err);
+                    None
+                }
+            })
+            .unwrap_or_else(|| {
+                errors.push(Loc::new(ParseSolutionError::MissingObjective, end));
+                None
+            });
+
+        let mut routes = vec![];
+        for line in lines {
+            if line.trim().is_empty() {
+                break;
+            }
+            if line.trim().starts_with("COMMENT") {
+                continue;
+            }
+            match route(line) {
+                Ok(route) => routes.push(route),
+                Err(err) => errors.extend_from_slice(&err),
+            }
+        }
+
+        Solution {
             content: if errors.is_empty() {
                 let objective = objective.unwrap();
                 SolutionContent::Parsed {
@@ -114,9 +163,9 @@ impl Solution {
         }
     }
 
-    pub fn print_diagnostics(&self) -> std::io::Result<()> {
+    pub fn print_diagnostics(&self, layout: &SourceLayout) -> std::io::Result<()> {
         for d in self.iter_diagnostics() {
-            d.write_source(std::io::stdout(), &self.source_layout)?;
+            d.write_source(std::io::stdout(), layout)?;
         }
         Ok(())
     }
@@ -127,8 +176,8 @@ impl Solution {
             SolutionContent::Parsed { diagnostics, .. } => {
                 for d in diagnostics.iter_batched(None) {
                     match d.severity() {
-                        crate::parse::Severity::Error => errs += d.total,
-                        crate::parse::Severity::Warning => warnings += d.total,
+                        crate::parsing::Severity::Error => errs += d.total,
+                        crate::parsing::Severity::Warning => warnings += d.total,
                     }
                 }
             }
@@ -304,7 +353,7 @@ pub enum ParseSolutionError {
 }
 
 #[derive(Debug, Clone, Default)]
-struct SolutionCollection {
+pub struct SolutionCollection {
     source: SourceLayout2,
     solutions: Vec<Solution>,
 
@@ -321,20 +370,31 @@ impl SolutionCollection {
 
     pub fn add_line(&mut self, line: &str, vrp: &Vrp) {
         self.source.push_line(line);
-        if let Some(start) = self.current_solution_start
-            && is_terminating_line(line)
-        {
+        match self.current_solution_start {
+            Some(start) => {
+                if is_terminating_line(line) {
+                    self.parse(start, vrp);
+                }
+            }
+            None => {
+                if is_solution_line(line) {
+                    self.current_solution_start = Some(self.source.last_line());
+                }
+            }
+        }
+    }
+
+    pub fn finish(&mut self, vrp: &Vrp) {
+        if let Some(start) = self.current_solution_start {
             self.parse(start, vrp);
         };
-        if self.current_solution_start.is_none() && is_solution_line(line) {
-            self.current_solution_start = Some(self.source.last_line());
-        }
     }
 
     fn parse(&mut self, start_line: Line, vrp: &Vrp) {
         self.current_solution_start = None;
-        self.solutions.push(Solution::parse(
+        self.solutions.push(Solution::parse_lines(
             self.source.iter_lines_from(start_line),
+            self.source.end(),
             vrp,
         ));
     }
@@ -351,30 +411,4 @@ fn is_non_solution_line(line: &str) -> bool {
 }
 fn is_terminating_line(line: &str) -> bool {
     line.trim().is_empty()
-}
-
-#[derive(Debug, Clone, Default)]
-struct SourceLayout2 {
-    file: Option<PathBuf>,
-    source: String,
-    lines: Vec<Range<usize>>,
-}
-impl SourceLayout2 {
-    pub fn push_line(&mut self, line: &str) {
-        if !self.source.is_empty() {
-            self.source.push('\n');
-        }
-        self.lines.push(Range {
-            start: self.source.len(),
-            end: self.source.len() + line.len(),
-        });
-        self.source.push_str(line);
-    }
-    pub fn iter_lines_from(&self, start_line: Line) -> impl Iterator<Item = Loc<&str>> {
-        todo!()
-    }
-
-    pub fn last_line(&self) -> Line {
-        Line::from(self.lines.len().saturating_sub(1))
-    }
 }

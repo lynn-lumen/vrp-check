@@ -111,7 +111,7 @@ impl Solutions {
     }
     pub fn add(&mut self, solution: Solution, print: bool) {
         if print {
-            solution.print_diagnostics().unwrap();
+            solution.print_diagnostics(todo!()).unwrap();
             solution.print_summary(None);
         }
         if let Some(obj) = solution.objective()

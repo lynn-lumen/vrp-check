@@ -21,7 +21,7 @@ mod bench;
 mod check;
 mod child;
 mod cli;
-mod parse;
+mod parsing;
 mod solution;
 mod vrp;
 
