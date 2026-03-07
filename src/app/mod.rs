@@ -1,14 +1,13 @@
 use std::ops::Deref;
 
 use crate::{
-    SETTINGS,
     app::{
         gui::GuiPlugin,
         points::PointsPlugin,
         theme::{Theme, ThemePlugin},
     },
     child::ChildProcessWatcher,
-    solution::{Solution, SolutionCollection, SolutionContent, SolutionState},
+    solution::{SolutionCollection, SolutionContent, SolutionState},
     vrp::Vrp,
 };
 use bevy::{
@@ -49,86 +48,6 @@ pub fn run_app(vrp: Vrp, solutions: SolutionCollection, process: ChildProcessWat
         )
         .add_systems(PostUpdate, copy_cam)
         .run();
-}
-
-#[derive(Debug, Clone, Default, Resource)]
-pub struct Solutions {
-    vrp_id: u64,
-    pub solutions: Vec<Solution>,
-    optimum: Option<u64>,
-}
-impl Solutions {
-    pub fn new_for(vrp: &Vrp) -> Self {
-        Self {
-            vrp_id: vrp.hashed_id(),
-            solutions: vec![],
-            optimum: SETTINGS.get_bks(vrp.hashed_id()),
-        }
-    }
-
-    pub fn from_cached(vrp: &Vrp) -> Option<Self> {
-        let vrp_hash = vrp.hashed_id();
-
-        let solutions_path = SETTINGS
-            .cache_dir()
-            .ok()?
-            .join(format!("{vrp_hash}.vrpsol"));
-        let source = std::fs::read_to_string(&solutions_path).ok()?;
-        let mut sol = Solutions::new_for(vrp);
-
-        let mut buffer = String::new();
-        let mut start_line = None;
-        for (i, line) in source.lines().enumerate() {
-            if line.trim().is_empty() {
-                if line.trim().is_empty() {
-                    sol.add(
-                        Solution::parse_with_offset(
-                            buffer.clone(),
-                            vrp,
-                            start_line.unwrap_or_default(),
-                        ),
-                        true,
-                    );
-                    buffer.clear();
-                    start_line = None;
-                } else {
-                    buffer.push_str(line);
-                    buffer.push('\n');
-                    if start_line.is_none() {
-                        start_line = Some(i);
-                    }
-                }
-            }
-        }
-
-        Some(sol)
-    }
-
-    pub fn add_many(&mut self, solutions: Vec<Solution>, print: bool) {
-        for s in solutions {
-            self.add(s, print);
-        }
-    }
-    pub fn add(&mut self, solution: Solution, print: bool) {
-        if print {
-            solution.print_diagnostics(todo!()).unwrap();
-            solution.print_summary(None);
-        }
-        if let Some(obj) = solution.objective()
-            && solution.state().is_ok()
-        {
-            self.optimum = Some(SETTINGS.update_bks(self.vrp_id, obj));
-            let _ = SETTINGS.save_bks();
-        }
-        self.solutions.push(solution);
-    }
-    pub fn state(&self) -> SolutionState {
-        let mut state = SolutionState::Valid;
-        for s in &self.solutions {
-            state = state.max(s.state());
-        }
-        state
-    }
 }
 
 #[derive(Debug, Clone, Resource)]

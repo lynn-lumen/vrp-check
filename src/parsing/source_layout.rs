@@ -3,12 +3,12 @@ use std::{path::PathBuf, range::Range};
 use crate::parsing::{Line, Loc, Position, Span};
 
 #[derive(Debug, Clone, Default)]
-pub struct SourceLayout2 {
+pub struct SourceLayout {
     file: Option<PathBuf>,
     source: String,
     lines: Vec<Range<usize>>,
 }
-impl SourceLayout2 {
+impl SourceLayout {
     pub fn push_line(&mut self, line: &str) {
         if !self.source.is_empty() {
             self.source.push('\n');

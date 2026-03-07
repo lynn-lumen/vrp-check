@@ -1,9 +1,7 @@
 use std::{cmp::Ordering, fmt::Display, ops::Deref, range::Range, str::FromStr};
 
-mod parse;
 mod source_layout;
 
-pub use parse::*;
 pub use source_layout::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

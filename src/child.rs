@@ -11,12 +11,7 @@ use std::{
 
 use bevy::ecs::resource::Resource;
 
-use crate::{
-    SETTINGS,
-    cli::SolverArgs,
-    solution::{Solution, SolutionCollection},
-    vrp::Vrp,
-};
+use crate::{SETTINGS, cli::SolverArgs, solution::SolutionCollection, vrp::Vrp};
 
 #[derive(Debug, Resource)]
 pub struct ChildProcessWatcher {
@@ -103,39 +98,6 @@ impl ChildProcessWatcher {
                 }
             }
         };
-    }
-
-    pub fn read_solutions(&mut self, vrp: &Vrp) -> Vec<Solution> {
-        let mut pending = vec![];
-        if let Some(receiver) = &self.receiver {
-            for event in receiver.try_iter() {
-                match event {
-                    ChildProcessEvent::StdOut { line, received_at } => {
-                        if line.starts_with("COMMENT") {
-                            self.comment_times.push((line.clone(), received_at));
-                        }
-                        if line.trim().is_empty() {
-                            pending.push(Solution::parse(self.buffer.clone(), vrp));
-                            self.buffer.clear();
-                        } else {
-                            self.buffer.push_str(&line);
-                            self.buffer.push('\n');
-                        }
-                    }
-                    ChildProcessEvent::Error(err) => eprintln!("Internal error: {err}"),
-                    ChildProcessEvent::Exit { exit_status, at } => {
-                        self.exit_status = Some(exit_status);
-                        self.exit_time = Some(at);
-                        if !self.buffer.trim().is_empty() {
-                            pending.push(Solution::parse(self.buffer.clone(), vrp));
-                            self.buffer.clear();
-                        }
-                    }
-                }
-            }
-        };
-
-        pending
     }
 
     pub fn command(&self) -> Option<&str> {

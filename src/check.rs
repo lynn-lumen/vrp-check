@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, io::Write};
 
 use crate::{
     diagnostics::{Severity, write_diagnostic_at, write_diagnostic_at_spans},
-    parsing::{Loc, SourceLayout2, Span},
+    parsing::{Loc, SourceLayout, Span},
     solution::{ParseSolutionError, Route, SolutionState},
     vrp::{EdgeWeightType, NodeCoord, Vrp},
 };
@@ -406,7 +406,7 @@ impl Diagnostic<'_> {
     pub fn severity(&self) -> Severity {
         self.inner.severity()
     }
-    pub fn write_source(&self, writer: impl Write, source: &SourceLayout2) -> std::io::Result<()> {
+    pub fn write_source(&self, writer: impl Write, source: &SourceLayout) -> std::io::Result<()> {
         self.inner.write_source(writer, source, self.severity())
     }
 }
@@ -502,7 +502,7 @@ impl InnerDiagnostic<'_> {
     pub fn write_source(
         &self,
         writer: impl Write,
-        source: &SourceLayout2,
+        source: &SourceLayout,
         severity: Severity,
     ) -> std::io::Result<()> {
         match self {

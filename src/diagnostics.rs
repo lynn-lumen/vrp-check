@@ -2,7 +2,7 @@ use std::io::Write;
 
 use owo_colors::OwoColorize;
 
-use crate::parsing::{Line, SourceLayout2, Span};
+use crate::parsing::{Line, SourceLayout, Span};
 
 pub enum Severity {
     Error,
@@ -25,7 +25,7 @@ impl Severity {
 
 pub fn write_diagnostic_at(
     writer: impl Write,
-    layout: &SourceLayout2,
+    layout: &SourceLayout,
     severity: Severity,
     message: &str,
     span: Span,
@@ -34,7 +34,7 @@ pub fn write_diagnostic_at(
 }
 pub fn write_diagnostic_at_spans(
     mut writer: impl Write,
-    layout: &SourceLayout2,
+    layout: &SourceLayout,
     severity: Severity,
     message: &str,
     spans: &[Span],
@@ -79,7 +79,7 @@ pub fn write_diagnostic_at_spans(
         writeln!(&mut writer)?;
     }
 
-    Ok(())
+    writeln!(writer)
 }
 
 fn line_number_size(spans: &[Span]) -> usize {
@@ -100,7 +100,7 @@ fn write_line(
     mut writer: impl Write,
     line_number_size: usize,
     line_number: Option<Line>,
-    source: &SourceLayout2,
+    source: &SourceLayout,
 ) -> std::io::Result<()> {
     line_start(&mut writer, line_number_size, line_number)?;
     if let Some(line_number) = line_number
