@@ -93,18 +93,22 @@ fn bench_program(
             }
         }
     }
-    let comments: HashMap<_, _> = child
-        .comment_times()
-        .iter()
-        .map(|(comment, time)| {
-            // println!("Comment {comment:?} after {:?}", time.duration_since(start));
-            (
-                comment.trim_start_matches("COMMENT").trim().to_owned(),
-                time.duration_since(start),
-            )
-        })
-        .collect();
     let total = child.exit_time().duration_since(start);
+    let comments: HashMap<_, _> = solutions
+        .measured_bench_labels()
+        .map(|(l, d)| (l.to_owned(), d))
+        .collect();
+    // let comments: HashMap<_, _> = child
+    //     .comment_times()
+    //     .iter()
+    //     .map(|(comment, time)| {
+    //         // println!("Comment {comment:?} after {:?}", time.duration_since(start));
+    //         (
+    //             comment.trim_start_matches("COMMENT").trim().to_owned(),
+    //             time.duration_since(start),
+    //         )
+    //     })
+    //     .collect();
 
     let ChildProcessStatus::Completed(status) = child.status() else {
         panic!()

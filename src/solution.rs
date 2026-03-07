@@ -1,6 +1,11 @@
 use bevy::ecs::resource::Resource;
 use owo_colors::OwoColorize;
-use std::{fmt::Display, num::ParseIntError, path::PathBuf, time::Duration};
+use std::{
+    fmt::Display,
+    num::ParseIntError,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use thiserror::Error;
 
 use crate::{
@@ -322,9 +327,13 @@ pub enum ValidationMode {
 pub struct SolutionCollection {
     validation: ValidationMode,
     auto_print_diagnostics: bool,
+    start_time: Instant,
 
     source: SourceLayout,
     solutions: Vec<Solution>,
+
+    comments: Vec<Line>,
+    bench_labels: Vec<(Line, Option<Duration>)>,
 
     current_solution_start: Option<Line>,
 }
@@ -333,9 +342,14 @@ impl SolutionCollection {
         Self {
             validation,
             auto_print_diagnostics,
+            start_time: Instant::now(),
 
             current_solution_start: None,
             solutions: vec![],
+
+            comments: vec![],
+            bench_labels: vec![],
+
             source: SourceLayout::default(),
         }
     }
@@ -365,7 +379,7 @@ impl SolutionCollection {
     ) -> Self {
         let mut me = Self::new(validation, auto_print_diagnostics);
         for line in source.lines() {
-            me.add_line(line, vrp);
+            me.add_line(line, None, vrp);
         }
         me
     }
@@ -375,8 +389,18 @@ impl SolutionCollection {
         self
     }
 
-    pub fn add_line(&mut self, line: &str, vrp: &Vrp) {
+    pub fn add_line(&mut self, line: &str, received_at: Option<Instant>, vrp: &Vrp) {
         self.source.push_line(line);
+        if line.starts_with("COMMENT") {
+            self.comments.push(self.source.last_line());
+        }
+        if line.starts_with("BENCH-LABEL") {
+            self.bench_labels.push((
+                self.source.last_line(),
+                received_at.map(|i| i.duration_since(self.start_time)),
+            ));
+        }
+
         match self.current_solution_start {
             Some(start) => {
                 if is_terminating_line(line) {
@@ -411,6 +435,18 @@ impl SolutionCollection {
 
     pub fn is_empty(&self) -> bool {
         self.solutions.is_empty()
+    }
+
+    pub fn measured_bench_labels(&self) -> impl Iterator<Item = (&str, Duration)> {
+        self.bench_labels.iter().flat_map(|(line, duration)| {
+            let dur = duration.to_owned()?;
+            let label = self
+                .source
+                .get_line(*line)?
+                .trim_start_matches("BENCH-LABEL")
+                .trim();
+            Some((label, dur))
+        })
     }
 
     pub fn get(&self, i: usize) -> Option<&Solution> {

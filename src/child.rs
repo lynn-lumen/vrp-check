@@ -20,7 +20,6 @@ pub struct ChildProcessWatcher {
     exit_status: Option<ExitStatus>,
 
     exit_time: Option<Instant>,
-    comment_times: Vec<(String, Instant)>,
 
     command: Option<String>,
 }
@@ -30,7 +29,6 @@ impl ChildProcessWatcher {
             receiver: None,
             buffer: String::new(),
             exit_status: None,
-            comment_times: vec![],
             exit_time: None,
             command: None,
         }
@@ -59,7 +57,6 @@ impl ChildProcessWatcher {
             receiver: Some(receiver),
             buffer: String::new(),
             exit_status: None,
-            comment_times: vec![],
             exit_time: None,
             command: Some(command_str),
         })
@@ -82,7 +79,7 @@ impl ChildProcessWatcher {
             for event in receiver.try_iter() {
                 match event {
                     ChildProcessEvent::StdOut { line, received_at } => {
-                        solutions.add_line(&line, vrp);
+                        solutions.add_line(&line, Some(received_at), vrp);
                     }
                     ChildProcessEvent::Error(err) => eprintln!("Internal error: {err}"),
                     ChildProcessEvent::Exit { exit_status, at } => {
@@ -97,10 +94,6 @@ impl ChildProcessWatcher {
 
     pub fn command(&self) -> Option<&str> {
         self.command.as_deref()
-    }
-
-    pub fn comment_times(&self) -> &[(String, Instant)] {
-        &self.comment_times
     }
 
     pub fn exit_time(&self) -> Instant {
