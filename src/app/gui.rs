@@ -15,7 +15,9 @@ use crate::{
     check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
     parsing::{Loc, Severity},
-    solution::{ParseSolutionError, Route, Solution, SolutionContent, SolutionState},
+    solution::{
+        ParseSolutionError, Route, Solution, SolutionCollection, SolutionContent, SolutionState,
+    },
     vrp::Vrp,
 };
 
@@ -30,7 +32,7 @@ fn draw_egui(
     mut contexts: EguiContexts,
     mut visible_solution: ResMut<VisibleSolution>,
     vrp: Res<Vrp>,
-    solutions: Res<Solutions>,
+    solutions: Res<SolutionCollection>,
     selection: Option<Res<Selection>>,
     process: NonSend<ChildProcessWatcher>,
     theme: Res<Theme>,
@@ -97,37 +99,32 @@ fn draw_egui(
 
 fn show_solutions(
     ui: &mut Ui,
-    solutions: &Solutions,
+    solutions: &SolutionCollection,
     visible: &mut VisibleSolution,
     theme: &Theme,
 ) {
-    if solutions.solutions.is_empty() {
+    if solutions.is_empty() {
         ui.label("No solutions yet");
     } else {
         show_solutions_bar_chart(ui, solutions, theme);
         ui.separator();
-        for (i, solution) in solutions.solutions.iter().enumerate() {
+        for (i, solution) in solutions.iter().enumerate() {
             show_solution(solution, i, visible, ui, theme);
         }
     }
 }
-fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
-    let mut objectives: Vec<_> = solutions
-        .solutions
-        .iter()
-        .flat_map(|s| s.objective())
-        .collect();
+fn show_solutions_bar_chart(ui: &mut Ui, solutions: &SolutionCollection, theme: &Theme) {
+    let mut objectives: Vec<_> = solutions.iter().flat_map(|s| s.objective()).collect();
     objectives.sort();
     if objectives.is_empty() {
         objectives.push(100);
     }
-    let min = objectives[0].min(solutions.optimum.unwrap_or(u64::MAX)) as f64 * 0.8;
-    let max = objectives[objectives.len() - 1].max(solutions.optimum.unwrap_or(u64::MIN)) as f64
+    let min = objectives[0].min(solutions.best().unwrap_or(u64::MAX)) as f64 * 0.8;
+    let max = objectives[objectives.len() - 1].max(solutions.best().unwrap_or(u64::MIN)) as f64
         * 1.1
         + 1.0;
 
     let bars = solutions
-        .solutions
         .iter()
         .enumerate()
         .flat_map(|(i, s)| s.objective().map(|objective| (i, (objective, s.state()))))
@@ -148,8 +145,8 @@ fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
         .allow_axis_zoom_drag(false)
         .show(ui, |plot_ui| {
             plot_ui.add(chart);
-            for i in 0..solutions.solutions.len() {
-                if solutions.solutions[i].objective().is_none() {
+            for (i, s) in solutions.iter().enumerate() {
+                if s.objective().is_none() {
                     plot_ui.add(
                         egui_plot::Text::new(
                             format!("Solution {i} (unparsable)"),
@@ -160,7 +157,7 @@ fn show_solutions_bar_chart(ui: &mut Ui, solutions: &Solutions, theme: &Theme) {
                     );
                 }
             }
-            if let Some(optimum) = solutions.optimum {
+            if let Some(optimum) = solutions.best() {
                 plot_ui.hline(HLine::new("Known optimum", optimum as f64));
             }
         });

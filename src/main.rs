@@ -9,10 +9,10 @@ use rand::RngExt;
 use std::{num::NonZeroUsize, path::PathBuf, sync::LazyLock};
 
 use crate::{
-    app::Solutions,
     bench::bench,
     child::{ChildProcessStatus, ChildProcessWatcher},
     cli::{Cli, CommandAction, GuiCondition, SolverArgs, VrpSettings},
+    solution::SolutionCollection,
     vrp::Vrp,
 };
 
@@ -70,20 +70,22 @@ fn verify(
 ) -> std::io::Result<()> {
     let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
 
-    let mut solutions = Solutions::default();
+    let mut solutions = SolutionCollection::default();
     let mut child = ChildProcessWatcher::new_from_command(solver, &instance, vrp.hashed_id())?;
 
     loop {
         match child.status() {
             ChildProcessStatus::Completed(_status) => {
-                solutions.add_many(child.read_solutions(&vrp), true);
+                child.add_lines_to(&mut solutions, &vrp);
+                // solutions.add_many(child.read_solutions(&vrp), true);
                 break;
             }
             ChildProcessStatus::NotConnected => {
                 break;
             }
             _ => {
-                solutions.add_many(child.read_solutions(&vrp), true);
+                child.add_lines_to(&mut solutions, &vrp);
+                // solutions.add_many(child.read_solutions(&vrp), true);
             }
         }
         if gui_condition.show(solutions.state()) {
@@ -98,9 +100,9 @@ fn view_instance(instance: PathBuf, solutions: bool) -> std::io::Result<()> {
     let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
 
     let solutions = if solutions {
-        Solutions::from_cached(&vrp).unwrap_or_default()
+        SolutionCollection::from_cached(&vrp).unwrap_or_default()
     } else {
-        Solutions::default()
+        SolutionCollection::default()
     };
 
     let child = ChildProcessWatcher::new_unconnected();

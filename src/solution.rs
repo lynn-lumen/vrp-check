@@ -1,8 +1,10 @@
+use bevy::ecs::resource::Resource;
 use owo_colors::OwoColorize;
 use std::{fmt::Display, num::ParseIntError, time::Duration};
 use thiserror::Error;
 
 use crate::{
+    SETTINGS,
     check::{Diagnostic, SolutionDiagnostics},
     parsing::{Line, Loc, SourceLayout, SourceLayout2, Span},
     vrp::Vrp,
@@ -352,7 +354,7 @@ pub enum ParseSolutionError {
     UnexpectedToken(String, &'static str),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Resource)]
 pub struct SolutionCollection {
     source: SourceLayout2,
     solutions: Vec<Solution>,
@@ -360,6 +362,14 @@ pub struct SolutionCollection {
     current_solution_start: Option<Line>,
 }
 impl SolutionCollection {
+    pub fn from_cached(vrp: &Vrp) -> std::io::Result<Self> {
+        let vrp_hash = vrp.hashed_id();
+
+        let solutions_path = SETTINGS.cache_dir()?.join(format!("{vrp_hash}.vrpsol"));
+        let source = std::fs::read_to_string(&solutions_path)?;
+        Ok(Self::from_completed(source, vrp))
+    }
+
     pub fn from_completed(source: String, vrp: &Vrp) -> Self {
         let mut me = Self::default();
         for line in source.lines() {
@@ -390,6 +400,29 @@ impl SolutionCollection {
         };
     }
 
+    pub fn state(&self) -> SolutionState {
+        let mut state = SolutionState::Valid;
+        for s in &self.solutions {
+            state = state.max(s.state());
+        }
+        state
+    }
+
+    pub fn best(&self) -> Option<u64> {
+        self.solutions.iter().flat_map(|s| s.objective()).max()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.solutions.is_empty()
+    }
+
+    pub fn get(&self, i: usize) -> Option<&Solution> {
+        self.solutions.get(i)
+    }
+    pub fn iter(&self) -> std::slice::Iter<Solution> {
+        self.solutions.iter()
+    }
+
     fn parse(&mut self, start_line: Line, vrp: &Vrp) {
         self.current_solution_start = None;
         self.solutions.push(Solution::parse_lines(
@@ -397,6 +430,22 @@ impl SolutionCollection {
             self.source.end(),
             vrp,
         ));
+    }
+}
+impl IntoIterator for SolutionCollection {
+    type IntoIter = <Vec<Solution> as IntoIterator>::IntoIter;
+    type Item = <Vec<Solution> as IntoIterator>::Item;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.solutions.into_iter()
+    }
+}
+impl<'a> IntoIterator for &'a SolutionCollection {
+    type IntoIter = <&'a Vec<Solution> as IntoIterator>::IntoIter;
+    type Item = <&'a Vec<Solution> as IntoIterator>::Item;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.solutions.iter()
     }
 }
 

@@ -8,7 +8,7 @@ use crate::{
         theme::{Theme, ThemePlugin},
     },
     child::ChildProcessWatcher,
-    solution::{Solution, SolutionContent, SolutionState},
+    solution::{Solution, SolutionCollection, SolutionContent, SolutionState},
     vrp::Vrp,
 };
 use bevy::{
@@ -24,7 +24,7 @@ mod gui;
 mod points;
 mod theme;
 
-pub fn run_app(vrp: Vrp, solutions: Solutions, process: ChildProcessWatcher) {
+pub fn run_app(vrp: Vrp, solutions: SolutionCollection, process: ChildProcessWatcher) {
     App::new()
         .add_plugins((
             DefaultPlugins,
@@ -42,7 +42,7 @@ pub fn run_app(vrp: Vrp, solutions: Solutions, process: ChildProcessWatcher) {
         .add_systems(
             Update,
             draw_gizmos.run_if(
-                resource_changed::<Solutions>
+                resource_changed::<SolutionCollection>
                     .or(resource_changed::<VisibleSolution>)
                     .or(resource_changed::<Theme>),
             ),
@@ -223,9 +223,10 @@ fn copy_cam(
 fn update_child_process(
     vrp: Res<Vrp>,
     mut process: NonSendMut<ChildProcessWatcher>,
-    mut solutions: ResMut<Solutions>,
+    mut solutions: ResMut<SolutionCollection>,
 ) {
-    solutions.add_many(process.read_solutions(&vrp), true);
+    process.add_lines_to(&mut solutions, &vrp);
+    // solutions.add_many(process.read_solutions(&vrp), true);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -234,7 +235,7 @@ fn draw_gizmos(
     mut gizmos: ResMut<Assets<GizmoAsset>>,
     vrp: Res<Vrp>,
     visible: Res<VisibleSolution>,
-    solutions: Res<Solutions>,
+    solutions: Res<SolutionCollection>,
     theme: Res<Theme>,
     mut depot_handle: Local<Option<Handle<GizmoAsset>>>,
     mut line_handle: Local<Option<Handle<GizmoAsset>>>,
@@ -247,11 +248,9 @@ fn draw_gizmos(
     let routes = {
         let solution = match *visible {
             VisibleSolution::Latest => solutions
-                .solutions
                 .iter()
                 .rfind(|s| s.state() != SolutionState::Unparsable),
             VisibleSolution::Fixed(i) => solutions
-                .solutions
                 .get(i)
                 .filter(|s| s.state() != SolutionState::Unparsable),
         };
