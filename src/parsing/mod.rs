@@ -1,9 +1,8 @@
-use std::{cmp::Ordering, fmt::Display, io::Write, ops::Deref, range::Range, str::FromStr};
+use std::{cmp::Ordering, fmt::Display, ops::Deref, range::Range, str::FromStr};
 
 mod parse;
 mod source_layout;
 
-use owo_colors::OwoColorize;
 pub use parse::*;
 pub use source_layout::*;
 
@@ -20,11 +19,19 @@ impl Span {
         }
     }
 
+    pub fn line(&self) -> Line {
+        self.start.line
+    }
+
+    pub fn abs_diff(self, rhs: Self) -> usize {
+        self.line().abs_diff(rhs.line())
+    }
+
     fn len(&self) -> usize {
         (self.end.column - self.start.column).max(1)
     }
 
-    fn squiggles(&self) -> String {
+    pub fn squiggles(&self) -> String {
         format!(
             "{}{}",
             String::from_iter(std::iter::repeat_n(' ', self.start.column)),
@@ -56,6 +63,14 @@ impl From<usize> for Line {
 impl Display for Line {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         (self.0 + 1).fmt(f)
+    }
+}
+impl Line {
+    pub fn offset(self, offset: isize) -> Option<Self> {
+        self.0.checked_add_signed(offset).map(Line::from)
+    }
+    pub fn abs_diff(self, rhs: Self) -> usize {
+        self.0.abs_diff(rhs.0)
     }
 }
 
@@ -154,25 +169,6 @@ impl Loc<&str> {
                 value: err,
                 span: self.span,
             }),
-        }
-    }
-}
-
-pub enum Severity {
-    Error,
-    Warning,
-}
-impl Severity {
-    fn write(&self, writer: impl Write) -> std::io::Result<()> {
-        match self {
-            Severity::Error => self.write_color(writer, "error:"),
-            Severity::Warning => self.write_color(writer, "warning:"),
-        }
-    }
-    fn write_color(&self, mut writer: impl Write, text: &str) -> std::io::Result<()> {
-        match self {
-            Severity::Error => write!(&mut writer, "{}", text.red().bold()),
-            Severity::Warning => write!(&mut writer, "{}", text.yellow().bold()),
         }
     }
 }

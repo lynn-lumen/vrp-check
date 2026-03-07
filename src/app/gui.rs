@@ -11,10 +11,11 @@ use bevy_egui::{
 use egui_plot::{Bar, BarChart, HLine, Plot, PlotPoint};
 
 use crate::{
-    app::{Selection, Solutions, VisibleSolution, theme::Theme},
+    app::{Selection, VisibleSolution, theme::Theme},
     check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
-    parsing::{Loc, Severity},
+    diagnostics::Severity,
+    parsing::Loc,
     solution::{
         ParseSolutionError, Route, Solution, SolutionCollection, SolutionContent, SolutionState,
     },

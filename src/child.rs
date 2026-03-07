@@ -82,18 +82,23 @@ impl ChildProcessWatcher {
         }
     }
 
-    pub fn add_lines_to(&mut self, solutions: &mut SolutionCollection, vrp: &Vrp) {
+    pub fn add_lines_to(
+        &mut self,
+        solutions: &mut SolutionCollection,
+        vrp: &Vrp,
+        print_diagnostics: bool,
+    ) {
         if let Some(receiver) = &self.receiver {
             for event in receiver.try_iter() {
                 match event {
                     ChildProcessEvent::StdOut { line, received_at } => {
-                        solutions.add_line(&line, vrp);
+                        solutions.add_line(&line, vrp, print_diagnostics);
                     }
                     ChildProcessEvent::Error(err) => eprintln!("Internal error: {err}"),
                     ChildProcessEvent::Exit { exit_status, at } => {
                         self.exit_status = Some(exit_status);
                         self.exit_time = Some(at);
-                        solutions.finish(vrp);
+                        solutions.finish(vrp, print_diagnostics);
                     }
                 }
             }

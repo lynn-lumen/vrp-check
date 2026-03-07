@@ -1,7 +1,8 @@
 use std::{collections::BTreeMap, io::Write};
 
 use crate::{
-    parsing::{Loc, Severity, SourceLayout, Span},
+    diagnostics::{Severity, write_diagnostic_at, write_diagnostic_at_spans},
+    parsing::{Loc, SourceLayout2, Span},
     solution::{ParseSolutionError, Route, SolutionState},
     vrp::{EdgeWeightType, NodeCoord, Vrp},
 };
@@ -405,7 +406,7 @@ impl Diagnostic<'_> {
     pub fn severity(&self) -> Severity {
         self.inner.severity()
     }
-    pub fn write_source(&self, writer: impl Write, source: &SourceLayout) -> std::io::Result<()> {
+    pub fn write_source(&self, writer: impl Write, source: &SourceLayout2) -> std::io::Result<()> {
         self.inner.write_source(writer, source, self.severity())
     }
 }
@@ -501,41 +502,51 @@ impl InnerDiagnostic<'_> {
     pub fn write_source(
         &self,
         writer: impl Write,
-        source: &SourceLayout,
+        source: &SourceLayout2,
         severity: Severity,
     ) -> std::io::Result<()> {
         match self {
             InnerDiagnostic::ParseError(e) => {
-                source.write_diagnostic_at(writer, severity, &self.message(), e.span())
+                write_diagnostic_at(writer, source, severity, &self.message(), e.span())
             }
-            InnerDiagnostic::IncorrectObjective(objective) => source.write_diagnostic_at(
+            InnerDiagnostic::IncorrectObjective(objective) => write_diagnostic_at(
                 writer,
+                source,
                 severity,
                 &self.message(),
                 objective.proposed.span(),
             ),
-            InnerDiagnostic::UnknownNodesInRoute { issues, .. } => source
-                .write_diagnostic_at_spans(
-                    writer,
-                    severity,
-                    &self.message(),
-                    issues.issue_spans.iter().copied(),
-                ),
-            InnerDiagnostic::NonLoopingRoute { issues, .. } => source.write_diagnostic_at_spans(
+            InnerDiagnostic::UnknownNodesInRoute { issues, .. } => write_diagnostic_at_spans(
                 writer,
+                source,
                 severity,
                 &self.message(),
-                issues.spans().iter().copied(),
+                &issues.issue_spans,
             ),
-            InnerDiagnostic::RouteOverCapacity { issue, .. } => {
-                source.write_diagnostic_at(writer, severity, &self.message(), issue.indices_span)
-            }
-            InnerDiagnostic::EmptyRoute { issue, .. } => {
-                source.write_diagnostic_at(writer, severity, &self.message(), issue.indices_span)
-            }
+            InnerDiagnostic::NonLoopingRoute { issues, .. } => write_diagnostic_at_spans(
+                writer,
+                source,
+                severity,
+                &self.message(),
+                &issues.spans(),
+            ),
+            InnerDiagnostic::RouteOverCapacity { issue, .. } => write_diagnostic_at(
+                writer,
+                source,
+                severity,
+                &self.message(),
+                issue.indices_span,
+            ),
+            InnerDiagnostic::EmptyRoute { issue, .. } => write_diagnostic_at(
+                writer,
+                source,
+                severity,
+                &self.message(),
+                issue.indices_span,
+            ),
             InnerDiagnostic::NonMonotoneRouteId {
                 issue: NonMonotoneRouteId::StartNotOne(span),
-            } => source.write_diagnostic_at(writer, severity, &self.message(), *span),
+            } => write_diagnostic_at(writer, source, severity, &self.message(), *span),
             InnerDiagnostic::NonMonotoneRouteId {
                 issue:
                     NonMonotoneRouteId::IdJump {
@@ -543,18 +554,16 @@ impl InnerDiagnostic<'_> {
                         current_id,
                         ..
                     },
-            } => source.write_diagnostic_at_spans(
+            } => write_diagnostic_at_spans(
                 writer,
+                source,
                 severity,
                 &self.message(),
-                [*previous_id, *current_id].into_iter(),
+                &[*previous_id, *current_id],
             ),
-            InnerDiagnostic::RepeatedlyVisitedNode { issue } => source.write_diagnostic_at_spans(
-                writer,
-                severity,
-                &self.message(),
-                issue.from.iter().copied(),
-            ),
+            InnerDiagnostic::RepeatedlyVisitedNode { issue } => {
+                write_diagnostic_at_spans(writer, source, severity, &self.message(), &issue.from)
+            }
         }
     }
 }

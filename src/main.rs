@@ -21,6 +21,7 @@ mod bench;
 mod check;
 mod child;
 mod cli;
+mod diagnostics;
 mod parsing;
 mod solution;
 mod vrp;
@@ -76,7 +77,7 @@ fn verify(
     loop {
         match child.status() {
             ChildProcessStatus::Completed(_status) => {
-                child.add_lines_to(&mut solutions, &vrp);
+                child.add_lines_to(&mut solutions, &vrp, true);
                 // solutions.add_many(child.read_solutions(&vrp), true);
                 break;
             }
@@ -84,7 +85,7 @@ fn verify(
                 break;
             }
             _ => {
-                child.add_lines_to(&mut solutions, &vrp);
+                child.add_lines_to(&mut solutions, &vrp, true);
                 // solutions.add_many(child.read_solutions(&vrp), true);
             }
         }
@@ -100,7 +101,7 @@ fn view_instance(instance: PathBuf, solutions: bool) -> std::io::Result<()> {
     let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
 
     let solutions = if solutions {
-        SolutionCollection::from_cached(&vrp).unwrap_or_default()
+        SolutionCollection::from_cached(&vrp, true).unwrap_or_default()
     } else {
         SolutionCollection::default()
     };

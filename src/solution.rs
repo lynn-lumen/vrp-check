@@ -165,7 +165,7 @@ impl Solution {
         }
     }
 
-    pub fn print_diagnostics(&self, layout: &SourceLayout) -> std::io::Result<()> {
+    pub fn print_diagnostics(&self, layout: &SourceLayout2) -> std::io::Result<()> {
         for d in self.iter_diagnostics() {
             d.write_source(std::io::stdout(), layout)?;
         }
@@ -178,8 +178,8 @@ impl Solution {
             SolutionContent::Parsed { diagnostics, .. } => {
                 for d in diagnostics.iter_batched(None) {
                     match d.severity() {
-                        crate::parsing::Severity::Error => errs += d.total,
-                        crate::parsing::Severity::Warning => warnings += d.total,
+                        crate::diagnostics::Severity::Error => errs += d.total,
+                        crate::diagnostics::Severity::Warning => warnings += d.total,
                     }
                 }
             }
@@ -362,28 +362,28 @@ pub struct SolutionCollection {
     current_solution_start: Option<Line>,
 }
 impl SolutionCollection {
-    pub fn from_cached(vrp: &Vrp) -> std::io::Result<Self> {
+    pub fn from_cached(vrp: &Vrp, print_diagnostics: bool) -> std::io::Result<Self> {
         let vrp_hash = vrp.hashed_id();
 
         let solutions_path = SETTINGS.cache_dir()?.join(format!("{vrp_hash}.vrpsol"));
         let source = std::fs::read_to_string(&solutions_path)?;
-        Ok(Self::from_completed(source, vrp))
+        Ok(Self::from_completed(source, vrp, print_diagnostics))
     }
 
-    pub fn from_completed(source: String, vrp: &Vrp) -> Self {
+    pub fn from_completed(source: String, vrp: &Vrp, print_diagnostics: bool) -> Self {
         let mut me = Self::default();
         for line in source.lines() {
-            me.add_line(line, vrp);
+            me.add_line(line, vrp, print_diagnostics);
         }
         me
     }
 
-    pub fn add_line(&mut self, line: &str, vrp: &Vrp) {
+    pub fn add_line(&mut self, line: &str, vrp: &Vrp, print_diagnostics: bool) {
         self.source.push_line(line);
         match self.current_solution_start {
             Some(start) => {
                 if is_terminating_line(line) {
-                    self.parse(start, vrp);
+                    self.parse(start, vrp, print_diagnostics);
                 }
             }
             None => {
@@ -394,9 +394,9 @@ impl SolutionCollection {
         }
     }
 
-    pub fn finish(&mut self, vrp: &Vrp) {
+    pub fn finish(&mut self, vrp: &Vrp, print_diagnostics: bool) {
         if let Some(start) = self.current_solution_start {
-            self.parse(start, vrp);
+            self.parse(start, vrp, print_diagnostics);
         };
     }
 
@@ -419,17 +419,26 @@ impl SolutionCollection {
     pub fn get(&self, i: usize) -> Option<&Solution> {
         self.solutions.get(i)
     }
-    pub fn iter(&self) -> std::slice::Iter<Solution> {
+    pub fn iter(&'_ self) -> std::slice::Iter<'_, Solution> {
         self.solutions.iter()
     }
 
-    fn parse(&mut self, start_line: Line, vrp: &Vrp) {
+    pub fn source(&self) -> &SourceLayout2 {
+        &self.source
+    }
+
+    fn parse(&mut self, start_line: Line, vrp: &Vrp, print_diagnostics: bool) {
         self.current_solution_start = None;
-        self.solutions.push(Solution::parse_lines(
+        let new_solution = Solution::parse_lines(
             self.source.iter_lines_from(start_line),
             self.source.end(),
             vrp,
-        ));
+        );
+        if print_diagnostics {
+            new_solution.print_diagnostics(&self.source);
+        }
+
+        self.solutions.push(new_solution);
     }
 }
 impl IntoIterator for SolutionCollection {

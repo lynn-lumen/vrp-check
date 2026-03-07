@@ -56,4 +56,21 @@ impl SourceLayout2 {
             end: pos,
         }
     }
+
+    pub fn diagnostic_link(&self, span: Span) -> Option<String> {
+        self.file.as_ref().map(|f| {
+            format!(
+                "{}:{}:{}",
+                f.to_string_lossy(),
+                span.start.line,
+                span.start.column
+            )
+        })
+    }
+
+    pub fn get_line(&self, line_number: Line) -> Option<&str> {
+        self.lines
+            .get(line_number.0)
+            .map(|range| &self.source[*range])
+    }
 }

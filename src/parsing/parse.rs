@@ -2,7 +2,8 @@ use std::{io::Write, range::Range};
 
 use owo_colors::OwoColorize;
 
-use crate::parsing::{Line, Loc, Position, Severity, Span};
+use crate::diagnostics::Severity;
+use crate::parsing::{Line, Loc, Position, Span};
 
 #[derive(Debug, Clone)]
 pub struct SourceLayout {
@@ -91,7 +92,7 @@ impl SourceLayout {
         message: &str,
         spans: impl Iterator<Item = Span>,
     ) -> std::io::Result<()> {
-        severity.write(&mut writer)?;
+        // severity.write(&mut writer)?;
         writeln!(&mut writer, " {}", message.bold())?;
         // println!(
         //     "{}{} read from std out",
@@ -129,7 +130,7 @@ impl SourceLayout {
             self.write_line(&mut writer, line_number_len, Some(line_number))?;
 
             Self::write_line_start(&mut writer, line_number_len, None)?;
-            severity.write_color(&mut writer, &squiggles(line))?;
+            // severity.write_color(&mut writer, &squiggles(line))?;
             writeln!(&mut writer)?;
         }
         writeln!(&mut writer)

@@ -14,9 +14,9 @@ use plotters::{
 
 use crate::{
     SETTINGS,
-    app::Solutions,
     child::{ChildProcessStatus, ChildProcessWatcher},
     cli::SolverArgs,
+    solution::SolutionCollection,
     vrp::{EdgeWeightType, Vrp},
 };
 
@@ -74,20 +74,22 @@ fn bench_program(
     vrp: &Vrp,
 ) -> std::io::Result<Option<BenchResult>> {
     let mut child = ChildProcessWatcher::new_from_command(solver, instance, vrp.hashed_id())?;
-    let mut solutions = Solutions::default();
+    let mut solutions = SolutionCollection::default();
 
     let start = Instant::now();
     loop {
         match child.status() {
             ChildProcessStatus::Completed(_status) => {
-                solutions.add_many(child.read_solutions(vrp), false);
+                child.add_lines_to(&mut solutions, vrp, false);
+                // solutions.add_many(child.read_solutions(vrp), false);
                 break;
             }
             ChildProcessStatus::NotConnected => {
                 break;
             }
             _ => {
-                solutions.add_many(child.read_solutions(vrp), false);
+                child.add_lines_to(&mut solutions, vrp, false);
+                // solutions.add_many(child.read_solutions(vrp), false);
             }
         }
     }
@@ -110,7 +112,7 @@ fn bench_program(
     if !status.success() {
         eprintln!("\nSolver exited with {} after {:?}", status.red(), total,);
     }
-    if solutions.solutions.len() > 1 {
+    if solutions.iter().count() > 1 {
         println!(
             "{} solutions {}",
             "multiple".red().bold(),
@@ -118,12 +120,12 @@ fn bench_program(
         );
         return Ok(None);
     }
-    for solution in solutions.solutions.iter() {
+    for solution in solutions.iter() {
         if solutions.state().is_ok() {
             SETTINGS.update_bks(vrp.hashed_id(), solution.objective().unwrap());
         } else {
             println!();
-            solution.print_diagnostics(todo!())?;
+            solution.print_diagnostics(solutions.source())?;
             return Ok(None);
         }
         solution.print_summary(Some(total));
