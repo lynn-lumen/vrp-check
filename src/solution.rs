@@ -323,7 +323,7 @@ pub enum ValidationMode {
     Relaxed,
 }
 
-#[derive(Debug, Clone, Resource)]
+#[derive(Debug, Resource)]
 pub struct SolutionCollection {
     validation: ValidationMode,
     auto_print_diagnostics: bool,

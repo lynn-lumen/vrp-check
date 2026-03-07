@@ -16,7 +16,7 @@ use crate::{
     SETTINGS,
     child::{ChildProcessStatus, ChildProcessWatcher},
     cli::SolverArgs,
-    solution::{SolutionCollection, ValidationMode},
+    solution::ValidationMode,
     vrp::{EdgeWeightType, Vrp},
 };
 
@@ -73,9 +73,13 @@ fn bench_program(
     instance: &Path,
     vrp: &Vrp,
 ) -> std::io::Result<Option<BenchResult>> {
-    let mut child = ChildProcessWatcher::new_from_command(solver, instance, vrp.hashed_id())?;
-    let mut solutions = SolutionCollection::new(ValidationMode::Bench, false);
-
+    let (mut child, mut solutions) = ChildProcessWatcher::new_from_command(
+        solver,
+        instance,
+        ValidationMode::Bench,
+        false,
+        vrp.hashed_id(),
+    )?;
     let start = Instant::now();
     loop {
         match child.status() {

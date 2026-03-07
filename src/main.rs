@@ -71,8 +71,13 @@ fn verify(
 ) -> std::io::Result<()> {
     let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
 
-    let mut child = ChildProcessWatcher::new_from_command(solver, &instance, vrp.hashed_id())?;
-    let mut solutions = SolutionCollection::new(ValidationMode::Relaxed, true);
+    let (mut child, mut solutions) = ChildProcessWatcher::new_from_command(
+        solver,
+        &instance,
+        ValidationMode::Relaxed,
+        true,
+        vrp.hashed_id(),
+    )?;
 
     loop {
         match child.status() {

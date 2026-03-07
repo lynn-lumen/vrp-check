@@ -1,7 +1,6 @@
 use std::{
     fmt::Display,
-    fs::File,
-    io::{Error, ErrorKind, Read, Write},
+    io::{Error, ErrorKind, Read},
     path::Path,
     process::{Command, ExitStatus, Stdio},
     sync::mpsc::{Receiver, channel},
@@ -11,7 +10,12 @@ use std::{
 
 use bevy::ecs::resource::Resource;
 
-use crate::{SETTINGS, cli::SolverArgs, solution::SolutionCollection, vrp::Vrp};
+use crate::{
+    SETTINGS,
+    cli::SolverArgs,
+    solution::{SolutionCollection, ValidationMode},
+    vrp::Vrp,
+};
 
 #[derive(Debug, Resource)]
 pub struct ChildProcessWatcher {
@@ -36,30 +40,34 @@ impl ChildProcessWatcher {
     pub fn new_from_command(
         solver: SolverArgs,
         instance: &Path,
+        validation: ValidationMode,
+        auto_print_diagnostics: bool,
         vrp_hash: u64,
-    ) -> Result<Self, Error> {
+    ) -> Result<(Self, SolutionCollection), Error> {
         let cache_file = (!solver.no_cache)
             .then(|| {
                 SETTINGS
                     .cache_dir()
                     .map(|d| d.join(format!("{vrp_hash}.vrpsol")))
-                    .and_then(|path| {
-                        std::fs::create_dir_all(path.parent().unwrap())?;
-                        std::fs::File::create(path)
-                    })
                     .ok()
             })
             .flatten();
         let (command, command_str) =
             SETTINGS.solver_command(solver.solver, solver.solver_args, instance)?;
-        let receiver = spawn_process(command, cache_file)?;
-        Ok(Self {
+        let receiver = spawn_process(command)?;
+
+        let child = Self {
             receiver: Some(receiver),
             buffer: String::new(),
             exit_status: None,
             exit_time: None,
             command: Some(command_str),
-        })
+        };
+        let mut solutions = SolutionCollection::new(validation, auto_print_diagnostics);
+        if let Some(path) = cache_file {
+            solutions = solutions.with_source_file(path);
+        };
+        Ok((child, solutions))
     }
 
     pub fn status(&self) -> ChildProcessStatus {
@@ -132,10 +140,7 @@ enum ChildProcessEvent {
     Error(Error),
 }
 
-fn spawn_process(
-    mut command: Command,
-    mut cache_file: Option<File>,
-) -> Result<Receiver<ChildProcessEvent>, Error> {
+fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Error> {
     let (sender, receiver) = channel();
 
     let mut child = command
@@ -159,9 +164,6 @@ fn spawn_process(
                 }
                 Ok(n) => {
                     // n bytes read
-                    if let Some(cache_file) = &mut cache_file {
-                        let _ = cache_file.write_all(&bytes_buffer[0..n]);
-                    };
                     let new_text = String::from_utf8_lossy(&bytes_buffer[0..n]);
                     string_buffer.push_str(&new_text);
                 }
