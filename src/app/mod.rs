@@ -144,7 +144,7 @@ fn update_child_process(
     mut process: NonSendMut<ChildProcessWatcher>,
     mut solutions: ResMut<SolutionCollection>,
 ) {
-    process.add_lines_to(&mut solutions, &vrp, true);
+    process.add_lines_to(&mut solutions, &vrp);
     // solutions.add_many(process.read_solutions(&vrp), true);
 }
 

@@ -1,6 +1,6 @@
 use bevy::ecs::resource::Resource;
 use owo_colors::OwoColorize;
-use std::{fmt::Display, num::ParseIntError, time::Duration};
+use std::{fmt::Display, num::ParseIntError, path::PathBuf, time::Duration};
 use thiserror::Error;
 
 use crate::{
@@ -50,13 +50,12 @@ impl Solution {
     fn parse_lines<'a>(
         mut lines: impl Iterator<Item = Loc<&'a str>>,
         end: Span,
+        reject_as_second: bool,
         vrp: &Vrp,
     ) -> Self {
         let mut errors = vec![];
-        let mut objective_line = lines.next();
-        while objective_line.is_some_and(|line| line.starts_with("COMMENT")) {
-            objective_line = lines.next();
-        }
+
+        let objective_line = lines.next();
         let objective = objective_line
             .map(|line| match objective(line) {
                 Ok(obj) => Some(obj),
@@ -70,13 +69,17 @@ impl Solution {
                 None
             });
 
+        if reject_as_second {
+            errors.push(Loc::new(
+                ParseSolutionError::OnlyOneSolutionAllowed,
+                objective_line.map(|line| line.span()).unwrap_or(end),
+            ));
+        }
+
         let mut routes = vec![];
         for line in lines {
             if line.trim().is_empty() {
                 break;
-            }
-            if line.trim().starts_with("COMMENT") {
-                continue;
             }
             match route(line) {
                 Ok(route) => routes.push(route),
@@ -283,6 +286,8 @@ fn split_errors<T, E>(values: Vec<Result<T, E>>) -> (Vec<T>, Vec<E>) {
 
 #[derive(Debug, Clone, Error)]
 pub enum ParseSolutionError {
+    #[error("Only one solution may be specified in the output.")]
+    OnlyOneSolutionAllowed,
     #[error("The solution did not specify an objective.")]
     MissingObjective,
     #[error("An objective was declared but no value was given.")]
@@ -301,36 +306,81 @@ pub enum ParseSolutionError {
     UnexpectedToken(String, &'static str),
 }
 
-#[derive(Debug, Clone, Default, Resource)]
+#[derive(Debug, Clone, Copy)]
+pub enum ValidationMode {
+    /// Only allow strictly valid solution. If multiple solutions are specified or any additional lines appear in the solution,
+    /// the solution is considered invalid.
+    Strict,
+    /// Only allow one solution. If multiple solutions are specified,
+    /// the solution is considered invalid. However, additional lines like comments or benchmark-labels are alllwed.
+    Bench,
+    /// Any number of solutions are allowed. Additional lines like comments or benchmark-labels are alllwed.
+    Relaxed,
+}
+
+#[derive(Debug, Clone, Resource)]
 pub struct SolutionCollection {
+    validation: ValidationMode,
+    auto_print_diagnostics: bool,
+
     source: SourceLayout,
     solutions: Vec<Solution>,
 
     current_solution_start: Option<Line>,
 }
 impl SolutionCollection {
-    pub fn from_cached(vrp: &Vrp, print_diagnostics: bool) -> std::io::Result<Self> {
+    pub fn new(validation: ValidationMode, auto_print_diagnostics: bool) -> Self {
+        Self {
+            validation,
+            auto_print_diagnostics,
+
+            current_solution_start: None,
+            solutions: vec![],
+            source: SourceLayout::default(),
+        }
+    }
+
+    pub fn from_cached(
+        vrp: &Vrp,
+        validation: ValidationMode,
+        auto_print_diagnostics: bool,
+    ) -> std::io::Result<Self> {
         let vrp_hash = vrp.hashed_id();
 
         let solutions_path = SETTINGS.cache_dir()?.join(format!("{vrp_hash}.vrpsol"));
         let source = std::fs::read_to_string(&solutions_path)?;
-        Ok(Self::from_completed(source, vrp, print_diagnostics))
+        Ok(Self::from_completed(
+            source,
+            vrp,
+            validation,
+            auto_print_diagnostics,
+        ))
     }
 
-    pub fn from_completed(source: String, vrp: &Vrp, print_diagnostics: bool) -> Self {
-        let mut me = Self::default();
+    pub fn from_completed(
+        source: String,
+        vrp: &Vrp,
+        validation: ValidationMode,
+        auto_print_diagnostics: bool,
+    ) -> Self {
+        let mut me = Self::new(validation, auto_print_diagnostics);
         for line in source.lines() {
-            me.add_line(line, vrp, print_diagnostics);
+            me.add_line(line, vrp);
         }
         me
     }
 
-    pub fn add_line(&mut self, line: &str, vrp: &Vrp, print_diagnostics: bool) {
+    pub fn with_source_file(mut self, file: PathBuf) -> Self {
+        self.source.set_source_file(file);
+        self
+    }
+
+    pub fn add_line(&mut self, line: &str, vrp: &Vrp) {
         self.source.push_line(line);
         match self.current_solution_start {
             Some(start) => {
                 if is_terminating_line(line) {
-                    self.parse(start, vrp, print_diagnostics);
+                    self.parse(start, vrp);
                 }
             }
             None => {
@@ -341,9 +391,9 @@ impl SolutionCollection {
         }
     }
 
-    pub fn finish(&mut self, vrp: &Vrp, print_diagnostics: bool) {
+    pub fn finish(&mut self, vrp: &Vrp) {
         if let Some(start) = self.current_solution_start {
-            self.parse(start, vrp, print_diagnostics);
+            self.parse(start, vrp);
         };
     }
 
@@ -374,18 +424,43 @@ impl SolutionCollection {
         &self.source
     }
 
-    fn parse(&mut self, start_line: Line, vrp: &Vrp, print_diagnostics: bool) {
+    fn parse(&mut self, start_line: Line, vrp: &Vrp) {
         self.current_solution_start = None;
         let new_solution = Solution::parse_lines(
-            self.source.iter_lines_from(start_line),
+            self.source
+                .iter_lines_from(start_line)
+                .filter(self.filter()),
             self.source.end(),
+            self.reject_as_second() && !self.solutions.is_empty(),
             vrp,
         );
-        if print_diagnostics {
+        if self.auto_print_diagnostics {
             let _ = new_solution.print_diagnostics(&self.source);
+            new_solution.print_summary(None);
         }
 
         self.solutions.push(new_solution);
+    }
+
+    fn reject_as_second(&self) -> bool {
+        matches!(
+            self.validation,
+            ValidationMode::Bench | ValidationMode::Strict
+        )
+    }
+    fn filter(&self) -> impl Fn(&Loc<&str>) -> bool {
+        let validation = self.validation;
+        move |line| {
+            let is_bench_line = line.starts_with("BENCH-LABEL");
+            let is_comment_line = line.starts_with("COMMENT");
+            let is_terminating_line = is_terminating_line(line);
+            match validation {
+                ValidationMode::Strict => true,
+                ValidationMode::Bench | ValidationMode::Relaxed => {
+                    !(is_bench_line || is_comment_line || is_terminating_line)
+                }
+            }
+        }
     }
 }
 impl IntoIterator for SolutionCollection {

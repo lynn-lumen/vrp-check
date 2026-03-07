@@ -12,7 +12,7 @@ use crate::{
     bench::bench,
     child::{ChildProcessStatus, ChildProcessWatcher},
     cli::{Cli, CommandAction, GuiCondition, SolverArgs, VrpSettings},
-    solution::SolutionCollection,
+    solution::{SolutionCollection, ValidationMode},
     vrp::Vrp,
 };
 
@@ -71,13 +71,13 @@ fn verify(
 ) -> std::io::Result<()> {
     let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
 
-    let mut solutions = SolutionCollection::default();
+    let mut solutions = SolutionCollection::new(ValidationMode::Relaxed, true);
     let mut child = ChildProcessWatcher::new_from_command(solver, &instance, vrp.hashed_id())?;
 
     loop {
         match child.status() {
             ChildProcessStatus::Completed(_status) => {
-                child.add_lines_to(&mut solutions, &vrp, true);
+                child.add_lines_to(&mut solutions, &vrp);
                 // solutions.add_many(child.read_solutions(&vrp), true);
                 break;
             }
@@ -85,7 +85,7 @@ fn verify(
                 break;
             }
             _ => {
-                child.add_lines_to(&mut solutions, &vrp, true);
+                child.add_lines_to(&mut solutions, &vrp);
                 // solutions.add_many(child.read_solutions(&vrp), true);
             }
         }
@@ -101,9 +101,10 @@ fn view_instance(instance: PathBuf, solutions: bool) -> std::io::Result<()> {
     let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
 
     let solutions = if solutions {
-        SolutionCollection::from_cached(&vrp, true).unwrap_or_default()
+        SolutionCollection::from_cached(&vrp, ValidationMode::Relaxed, true)
+            .unwrap_or(SolutionCollection::new(ValidationMode::Relaxed, true))
     } else {
-        SolutionCollection::default()
+        SolutionCollection::new(ValidationMode::Relaxed, true)
     };
 
     let child = ChildProcessWatcher::new_unconnected();

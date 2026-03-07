@@ -9,6 +9,10 @@ pub struct SourceLayout {
     lines: Vec<Range<usize>>,
 }
 impl SourceLayout {
+    pub fn set_source_file(&mut self, file: PathBuf) {
+        self.file = Some(file);
+    }
+
     pub fn push_line(&mut self, line: &str) {
         if !self.source.is_empty() {
             self.source.push('\n');
