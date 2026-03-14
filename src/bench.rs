@@ -1,9 +1,9 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     io::Write,
     ops::Range,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use owo_colors::OwoColorize;
@@ -43,10 +43,10 @@ pub fn bench(
             continue;
         }
 
-        println!("Benching {:?}", p.path());
+        println!("Benching {}", p.path().to_string_lossy());
         let mut timings = vec![];
-        for _i in 0..samples {
-            print!("\tStarting run...   ");
+        for i in 1..=samples {
+            print!("\tStarting run {i:>2}/{samples} ...   ");
             std::io::stdout().flush()?;
             let bench = bench_program(solver.clone(), &p.path(), &vrp)?;
             if let Some(bench) = bench {
@@ -56,7 +56,11 @@ pub fn bench(
         measurements.insert(
             vrp.edge_weight_type,
             Measurement {
+                vrp_id: vrp.hashed_id(),
+                vrp_name: p.path().file_name().unwrap().to_string_lossy().to_string(),
                 n: vrp.node_coords.len(),
+                bks: SETTINGS.get_bks(vrp.hashed_id()),
+                metric: vrp.edge_weight_type,
                 timings,
             },
         );
@@ -64,7 +68,7 @@ pub fn bench(
     let _ = SETTINGS.save_bks();
 
     measurements.sort();
-    measurements.plot(samples).map_err(std::io::Error::other)
+    measurements.save(samples).map_err(std::io::Error::other)
     // generate_plot(measurements, samples).map_err(std::io::Error::other)
 }
 
@@ -80,7 +84,6 @@ fn bench_program(
         false,
         vrp.hashed_id(),
     )?;
-    let start = Instant::now();
     loop {
         match child.status() {
             ChildProcessStatus::Completed(_status) => {
@@ -97,22 +100,11 @@ fn bench_program(
             }
         }
     }
-    let total = child.exit_time().duration_since(start);
-    let comments: HashMap<_, _> = solutions
+    let total = child.exit_time();
+    let comments: Vec<_> = solutions
         .measured_bench_labels()
         .map(|(l, d)| (l.to_owned(), d))
         .collect();
-    // let comments: HashMap<_, _> = child
-    //     .comment_times()
-    //     .iter()
-    //     .map(|(comment, time)| {
-    //         // println!("Comment {comment:?} after {:?}", time.duration_since(start));
-    //         (
-    //             comment.trim_start_matches("COMMENT").trim().to_owned(),
-    //             time.duration_since(start),
-    //         )
-    //     })
-    //     .collect();
 
     let ChildProcessStatus::Completed(status) = child.status() else {
         panic!()
@@ -138,7 +130,15 @@ fn bench_program(
         }
         solution.print_summary(Some(total));
     }
-    Ok(Some(BenchResult { comments, total }))
+    Ok(Some(BenchResult {
+        comments,
+        total,
+        objective: solutions
+            .iter()
+            .map(|s| s.objective().unwrap())
+            .max()
+            .unwrap(),
+    }))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -169,10 +169,13 @@ impl MeasurementCollection {
         self.ceil.sort();
     }
 
-    fn plot(&self, samples: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    fn save(&self, samples: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_secs();
+
+        let csv_file = SETTINGS.benchmark_dir()?.join(format!("{}.csv", timestamp));
+        self.save_csv(csv_file)?;
 
         let euclidian_file = SETTINGS
             .benchmark_dir()?
@@ -187,6 +190,49 @@ impl MeasurementCollection {
             .join(format!("{}-ceil.svg", timestamp));
         self.ceil.plot(ceil_file, samples)?;
         Ok(())
+    }
+
+    fn save_csv(&self, file: PathBuf) -> std::io::Result<()> {
+        let mut labels = vec![];
+        let mut csv = String::from(
+            "instance-name, instance-id, bks, edge-weight-type, objective, total-time",
+        );
+        labels.extend(self.manhattan.labels());
+        labels.extend(self.euclidian.labels());
+        labels.extend(self.ceil.labels());
+        for l in &labels {
+            csv.push_str(", ");
+            csv.push_str(l);
+        }
+        csv.push('\n');
+
+        for m in self
+            .manhattan
+            .measurements
+            .iter()
+            .chain(&self.euclidian.measurements)
+            .chain(&self.ceil.measurements)
+        {
+            let bks = m.bks.map(|bks| bks.to_string()).unwrap_or_default();
+            let shared = format!("{}, {}, {}, {}", m.vrp_name, m.vrp_id, bks, m.metric);
+            for b in &m.timings {
+                csv.push_str(&shared);
+                csv.push_str(", ");
+                csv.push_str(&b.objective.to_string());
+                csv.push_str(", ");
+                csv.push_str(&b.total.as_micros().to_string());
+                for l in &labels {
+                    csv.push_str(", ");
+                    if let Some(d) = b.get(Some(*l)) {
+                        csv.push_str(&d.as_micros().to_string());
+                    }
+                }
+                csv.push('\n');
+            }
+        }
+
+        std::fs::create_dir_all(file.parent().unwrap())?;
+        std::fs::write(file, csv)
     }
 }
 
@@ -305,14 +351,18 @@ impl Measurements {
 
         std::fs::create_dir_all(file.parent().unwrap())?;
         root.present().expect("Failed to save plot");
-        println!("Saved the benchmark at {:?}", file);
+        println!("Saved the benchmark-plot at {}", file.to_string_lossy());
         Ok(())
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct Measurement {
+    vrp_name: String,
+    vrp_id: u64,
     n: usize,
+    bks: Option<u64>,
+    metric: EdgeWeightType,
     timings: Vec<BenchResult>,
 }
 impl Measurement {
@@ -349,46 +399,29 @@ impl Measurement {
     pub fn labels(&self) -> impl Iterator<Item = &str> {
         self.timings
             .iter()
-            .flat_map(|t| t.comments.keys().map(|k| k.as_str()))
+            .flat_map(|t| t.comments.iter().map(|(k, _d)| k.as_str()))
     }
-
-    // pub fn candle(&self) -> Option<CandleStick<f64, f64>> {
-    //     if self.timings.is_empty() {
-    //         None
-    //     } else {
-    //         let open = self.timings[self.timings.len() - 1];
-    //         let close = self.timings[0];
-    //
-    //         let mean = self.mean()?;
-    //         let std_dev = self.std_dev()?;
-    //
-    //         Some(CandleStick::new(
-    //             self.n as f64,
-    //             mean + std_dev,
-    //             open,
-    //             close,
-    //             mean - std_dev,
-    //             BLACK,
-    //             BLACK,
-    //             10,
-    //         ))
-    //     }
-    // }
 }
 
 #[derive(Debug, Clone)]
 struct BenchResult {
+    objective: u64,
     total: Duration,
-    comments: HashMap<String, Duration>,
+    comments: Vec<(String, Duration)>,
 }
 impl BenchResult {
     fn max_time(&self) -> Duration {
-        *self.comments.values().chain(&[self.total]).max().unwrap()
+        self.comments
+            .iter()
+            .map(|l| l.1)
+            .chain([self.total])
+            .max()
+            .unwrap()
     }
 
     fn get(&self, label: Option<&str>) -> Option<Duration> {
         if let Some(label) = label {
-            self.comments.get(label).copied()
+            self.comments.iter().find(|l| l.0 == label).map(|l| l.1)
         } else {
             Some(self.total)
         }

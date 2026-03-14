@@ -23,6 +23,7 @@ pub struct ChildProcessWatcher {
     buffer: String,
     exit_status: Option<ExitStatus>,
 
+    start_time: Instant,
     exit_time: Option<Instant>,
 
     command: Option<String>,
@@ -33,6 +34,7 @@ impl ChildProcessWatcher {
             receiver: None,
             buffer: String::new(),
             exit_status: None,
+            start_time: Instant::now(),
             exit_time: None,
             command: None,
         }
@@ -60,6 +62,7 @@ impl ChildProcessWatcher {
             receiver: Some(receiver),
             buffer: String::new(),
             exit_status: None,
+            start_time: Instant::now(),
             exit_time: None,
             command: Some(command_str),
         };
@@ -87,7 +90,11 @@ impl ChildProcessWatcher {
             for event in receiver.try_iter() {
                 match event {
                     ChildProcessEvent::StdOut { line, received_at } => {
-                        solutions.add_line(&line, Some(received_at), vrp);
+                        solutions.add_line(
+                            &line,
+                            Some(received_at.duration_since(self.start_time)),
+                            vrp,
+                        );
                     }
                     ChildProcessEvent::Error(err) => eprintln!("Internal error: {err}"),
                     ChildProcessEvent::Exit { exit_status, at } => {
@@ -104,9 +111,10 @@ impl ChildProcessWatcher {
         self.command.as_deref()
     }
 
-    pub fn exit_time(&self) -> Instant {
+    pub fn exit_time(&self) -> Duration {
         self.exit_time
-            .unwrap_or(Instant::now() + Duration::from_hours(24 * 365))
+            .map(|t| t.duration_since(self.start_time))
+            .unwrap_or(Duration::MAX)
     }
 }
 #[derive(Debug, Clone, Copy)]

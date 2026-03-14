@@ -1,11 +1,6 @@
 use bevy::ecs::resource::Resource;
 use owo_colors::OwoColorize;
-use std::{
-    fmt::Display,
-    num::ParseIntError,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{fmt::Display, num::ParseIntError, path::PathBuf, time::Duration};
 use thiserror::Error;
 
 use crate::{
@@ -327,7 +322,6 @@ pub enum ValidationMode {
 pub struct SolutionCollection {
     validation: ValidationMode,
     auto_print_diagnostics: bool,
-    start_time: Instant,
 
     source: SourceLayout,
     solutions: Vec<Solution>,
@@ -342,7 +336,6 @@ impl SolutionCollection {
         Self {
             validation,
             auto_print_diagnostics,
-            start_time: Instant::now(),
 
             current_solution_start: None,
             solutions: vec![],
@@ -389,16 +382,14 @@ impl SolutionCollection {
         self
     }
 
-    pub fn add_line(&mut self, line: &str, received_at: Option<Instant>, vrp: &Vrp) {
+    pub fn add_line(&mut self, line: &str, received_after: Option<Duration>, vrp: &Vrp) {
         self.source.push_line(line);
         if line.starts_with("COMMENT") {
             self.comments.push(self.source.last_line());
         }
         if line.starts_with("BENCH-LABEL") {
-            self.bench_labels.push((
-                self.source.last_line(),
-                received_at.map(|i| i.duration_since(self.start_time)),
-            ));
+            self.bench_labels
+                .push((self.source.last_line(), received_after));
         }
 
         match self.current_solution_start {
