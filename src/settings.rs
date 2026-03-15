@@ -135,6 +135,19 @@ impl Settings {
 
         Ok((command, command_str))
     }
+
+    pub fn invoke_plotter(&self, csv_path: &Path) -> std::io::Result<()> {
+        let Some(plotter) = self.plotter.as_ref() else {
+            return Ok(());
+        };
+        Command::new(&plotter.command)
+            .args(&plotter.args)
+            .arg(csv_path)
+            .spawn()?
+            .wait()
+            .map(|_status| ())
+    }
+
     pub fn get_personal_bks(&self, vrp_name: &str) -> Option<u64> {
         self.bks_objectives.clear_poison();
         let bks = self.bks_objectives.read().ok()?;

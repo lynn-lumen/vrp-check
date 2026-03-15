@@ -1,16 +1,11 @@
 use std::{
     collections::HashSet,
     io::Write,
-    ops::Range,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use owo_colors::OwoColorize;
-use plotters::{
-    prelude::*,
-    style::text_anchor::{HPos, Pos, VPos},
-};
 
 use crate::{
     SETTINGS,
@@ -61,8 +56,7 @@ pub fn bench(
         measurements.insert(
             vrp.edge_weight_type,
             Measurement {
-                vrp_id: vrp.hashed_id(),
-                vrp_name: p.path().file_name().unwrap().to_string_lossy().to_string(),
+                vrp_name: p.path().file_stem().unwrap().to_string_lossy().to_string(),
                 n: vrp.node_coords.len(),
                 bks: SETTINGS.get_bks(&vrp.vrp_name),
                 metric: vrp.edge_weight_type,
@@ -173,34 +167,21 @@ impl MeasurementCollection {
         self.ceil.sort();
     }
 
-    fn save(&self, samples: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    fn save(&self, _samples: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_secs();
 
         let csv_file = SETTINGS.benchmark_dir()?.join(format!("{}.csv", timestamp));
-        self.save_csv(csv_file)?;
-
-        let euclidian_file = SETTINGS
-            .benchmark_dir()?
-            .join(format!("{}-euclidian.svg", timestamp));
-        self.euclidian.plot(euclidian_file, samples)?;
-        let manhattan_file = SETTINGS
-            .benchmark_dir()?
-            .join(format!("{}-manhattan.svg", timestamp));
-        self.manhattan.plot(manhattan_file, samples)?;
-        let ceil_file = SETTINGS
-            .benchmark_dir()?
-            .join(format!("{}-ceil.svg", timestamp));
-        self.ceil.plot(ceil_file, samples)?;
+        self.save_csv(&csv_file)?;
+        SETTINGS.invoke_plotter(&csv_file)?;
         Ok(())
     }
 
-    fn save_csv(&self, file: PathBuf) -> std::io::Result<()> {
+    fn save_csv(&self, file: &Path) -> std::io::Result<()> {
         let mut labels = vec![];
-        let mut csv = String::from(
-            "instance-name, instance-id, bks, edge-weight-type, objective, total-time",
-        );
+        let mut csv =
+            String::from("instance-name, n, bks, edge-weight-type, objective, total-time");
         labels.extend(self.manhattan.labels());
         labels.extend(self.euclidian.labels());
         labels.extend(self.ceil.labels());
@@ -218,7 +199,7 @@ impl MeasurementCollection {
             .chain(&self.ceil.measurements)
         {
             let bks = m.bks.map(|bks| bks.to_string()).unwrap_or_default();
-            let shared = format!("{}, {}, {}, {}", m.vrp_name, m.vrp_id, bks, m.metric);
+            let shared = format!("{}, {}, {}, {}", m.vrp_name, m.n, bks, m.metric);
             for b in &m.timings {
                 csv.push_str(&shared);
                 csv.push_str(", ");
@@ -236,7 +217,7 @@ impl MeasurementCollection {
         }
 
         std::fs::create_dir_all(file.parent().unwrap())?;
-        std::fs::write(&file, csv)?;
+        std::fs::write(file, csv)?;
         println!("Saved the benchmark-data at {}", file.to_string_lossy());
         Ok(())
     }
@@ -251,131 +232,24 @@ impl Measurements {
         self.measurements.push(measurement);
     }
 
-    fn x_range(&self) -> Range<usize> {
-        let max = self.measurements.last().map(|m| m.n).unwrap_or(1) * 11 / 10;
-        0..max
-    }
-    fn y_range(&self) -> Range<Duration> {
-        let max = self
-            .measurements
-            .iter()
-            .map(|m| m.max_time())
-            .max()
-            .unwrap_or(Duration::from_secs(1))
-            * 11
-            / 10;
-        Duration::ZERO..max
-    }
-
     fn labels(&self) -> HashSet<&str> {
         self.measurements.iter().flat_map(|m| m.labels()).collect()
-    }
-    fn values(&self, label: Option<&str>) -> impl Iterator<Item = (usize, Duration)> {
-        self.measurements
-            .iter()
-            .flat_map(move |m| m.mean(label).map(|d| (m.n, d)))
     }
 
     fn sort(&mut self) {
         self.measurements.sort_by_key(|m| m.n);
-    }
-
-    fn plot(
-        &self,
-        file: PathBuf,
-        samples: usize,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        if self.measurements.is_empty() {
-            return Ok(());
-        }
-
-        let y_range = self.y_range();
-        let (y_range, y_map, y_unit): (_, Box<dyn Fn(Duration) -> f64>, _) =
-            if y_range.end > Duration::from_secs(5) {
-                (
-                    y_range.start.as_secs() as f64..y_range.end.as_secs() as f64,
-                    Box::new(|d: Duration| d.as_millis() as f64 / 1_000.0),
-                    "s",
-                )
-            } else {
-                (
-                    y_range.start.as_millis() as f64..y_range.end.as_millis() as f64,
-                    Box::new(|d: Duration| d.as_micros() as f64 / 1_000.0),
-                    "ms",
-                )
-            };
-
-        let title = "Benchmark of vrp-solver";
-        let root = SVGBackend::new(&file, (1200, 800)).into_drawing_area();
-        root.fill(&WHITE)?;
-        let mut chart = ChartBuilder::on(&root)
-            .caption(title, 40)
-            .margin(5)
-            .margin_bottom(50)
-            .set_left_and_bottom_label_area_size(50)
-            .build_cartesian_2d(self.x_range(), y_range)?;
-        chart
-            .configure_mesh()
-            .x_desc("Nodes")
-            .y_desc(format!("Time [{y_unit}]"))
-            .draw()?;
-
-        chart
-            .draw_series(LineSeries::new(
-                self.values(None).map(|(n, y)| (n, y_map(y))),
-                BLACK,
-            ))?
-            .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], BLACK))
-            .label("Total");
-
-        let labels = self.labels();
-        for (i, l) in labels.iter().enumerate() {
-            let color = PALETTE[i % PALETTE.len()];
-            let color = RGBColor(color.0, color.1, color.2);
-            chart
-                .draw_series(LineSeries::new(
-                    self.values(Some(*l)).map(|(n, y)| (n, y_map(y))),
-                    &color,
-                ))?
-                .legend(move |(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], color))
-                .label(l.to_owned());
-        }
-
-        chart
-            .configure_series_labels()
-            .position(SeriesLabelPosition::UpperLeft)
-            .margin(10)
-            .background_style(WHITE)
-            .border_style(BLACK)
-            .draw()?;
-
-        let (w, h) = root.dim_in_pixel();
-        root.draw(
-        &Text::new(format!("This benchmark uses {samples} samples per instance and includes instances with up to {} nodes.", self.measurements.iter().map(|m| m.n).max().unwrap_or_default()),
-        (w as i32 / 2, h as i32 - 30),
-        15.into_text_style(&root).color(&BLACK.mix(0.5)).pos(Pos::new(HPos::Center, VPos::Center))))?;
-
-        std::fs::create_dir_all(file.parent().unwrap())?;
-        root.present().expect("Failed to save plot");
-        println!("Saved the benchmark-plot at {}", file.to_string_lossy());
-        Ok(())
     }
 }
 
 #[derive(Debug, Clone)]
 struct Measurement {
     vrp_name: String,
-    vrp_id: u64,
     n: usize,
     bks: Option<u64>,
     metric: EdgeWeightType,
     timings: Vec<BenchResult>,
 }
 impl Measurement {
-    pub fn max_time(&self) -> Duration {
-        self.timings.iter().map(|t| t.max_time()).max().unwrap()
-    }
-
     pub fn mean(&self, label: Option<&str>) -> Option<Duration> {
         let times: Vec<_> = self.timings.iter().flat_map(|t| t.get(label)).collect();
         if times.is_empty() {
@@ -416,15 +290,6 @@ struct BenchResult {
     comments: Vec<(String, Duration)>,
 }
 impl BenchResult {
-    fn max_time(&self) -> Duration {
-        self.comments
-            .iter()
-            .map(|l| l.1)
-            .chain([self.total])
-            .max()
-            .unwrap()
-    }
-
     fn get(&self, label: Option<&str>) -> Option<Duration> {
         if let Some(label) = label {
             self.comments.iter().find(|l| l.0 == label).map(|l| l.1)
@@ -433,26 +298,3 @@ impl BenchResult {
         }
     }
 }
-
-const PALETTE: [(u8, u8, u8); 20] = [
-    (31, 119, 180),
-    (214, 39, 40),
-    (44, 160, 44),
-    (255, 127, 14),
-    (148, 103, 189),
-    (140, 86, 75),
-    (227, 119, 194),
-    (127, 127, 127),
-    (188, 189, 34),
-    (23, 190, 207),
-    (255, 187, 120),
-    (174, 199, 232),
-    (152, 223, 138),
-    (255, 152, 150),
-    (197, 176, 213),
-    (196, 156, 148),
-    (247, 182, 210),
-    (199, 199, 199),
-    (219, 219, 141),
-    (158, 218, 229),
-];
