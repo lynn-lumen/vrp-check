@@ -99,4 +99,8 @@ impl SourceLayout {
             .get(line_number.0)
             .map(|range| &self.source[*range])
     }
+
+    pub fn as_str(&self) -> &str {
+        &self.source
+    }
 }

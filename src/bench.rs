@@ -232,7 +232,9 @@ impl MeasurementCollection {
         }
 
         std::fs::create_dir_all(file.parent().unwrap())?;
-        std::fs::write(file, csv)
+        std::fs::write(&file, csv)?;
+        println!("Saved the benchmark-data at {}", file.to_string_lossy());
+        Ok(())
     }
 }
 

@@ -23,6 +23,14 @@ impl Severity {
     }
 }
 
+pub fn write_diagnostic_detatched(
+    writer: impl Write,
+    severity: Severity,
+    message: &str,
+) -> std::io::Result<()> {
+    let layout = SourceLayout::default();
+    write_diagnostic_at_spans(writer, &layout, severity, message, &[])
+}
 pub fn write_diagnostic_at(
     writer: impl Write,
     layout: &SourceLayout,

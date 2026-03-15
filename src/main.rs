@@ -11,7 +11,8 @@ use std::{num::NonZeroUsize, path::PathBuf, sync::LazyLock};
 use crate::{
     bench::bench,
     child::{ChildProcessStatus, ChildProcessWatcher},
-    cli::{Cli, CommandAction, GuiCondition, SolverArgs, VrpSettings},
+    cli::{Cli, CommandAction, GuiCondition, SolverArgs},
+    settings::VrpSettings,
     solution::{SolutionCollection, ValidationMode},
     vrp::Vrp,
 };
@@ -23,6 +24,7 @@ mod child;
 mod cli;
 mod diagnostics;
 mod parsing;
+mod settings;
 mod solution;
 mod vrp;
 
@@ -122,6 +124,7 @@ fn downsample(instance: PathBuf, increment: NonZeroUsize) -> std::io::Result<()>
     let increment = increment.get();
 
     let target_dir = instance.with_extension("");
+    let instance_name = instance.file_stem().unwrap().to_string_lossy();
     std::fs::create_dir_all(&target_dir)?;
 
     let mut target_size = increment;
@@ -139,7 +142,7 @@ fn downsample(instance: PathBuf, increment: NonZeroUsize) -> std::io::Result<()>
         vrp.meta.comment.push_str("\ndownsampled by Lynn");
 
         std::fs::write(
-            target_dir.join(format!("down-{target_size}.vrp")),
+            target_dir.join(format!("{instance_name}-down-n{target_size}.vrp")),
             vrp.to_vrp_string(),
         )?;
 
