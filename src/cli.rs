@@ -42,6 +42,7 @@ pub enum CommandAction {
         #[arg(long, default_value = "false")]
         benchmarks: bool,
     },
+    #[command(visible_alias = "b")]
     Bench {
         /// A folder containing the instances you want to solve.
         instances: PathBuf,
@@ -53,6 +54,10 @@ pub enum CommandAction {
         /// Setting this value to zero will include all instances.
         #[arg(long, default_value = "0")]
         max_node_count: usize,
+
+        /// Whether RAM usage should be recorded.
+        #[arg(long)]
+        watch_ram: bool,
 
         #[command(flatten)]
         solver: SolverArgs,

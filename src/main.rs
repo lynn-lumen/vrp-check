@@ -52,8 +52,9 @@ fn main() -> Result<(), std::io::Error> {
             instances,
             samples,
             max_node_count,
+            watch_ram,
             solver,
-        } => bench(instances, samples, max_node_count, solver),
+        } => bench(instances, samples, max_node_count, watch_ram, solver),
         CommandAction::Downsample {
             instance,
             increment,
@@ -77,6 +78,7 @@ fn verify(
         &instance,
         ValidationMode::Relaxed,
         true,
+        false,
         &vrp.vrp_name,
     )?;
 

@@ -26,9 +26,7 @@ owo-colors = "4.2.3"
 serde = { version = "1.0.228", features = ["derive"] }
 toml = "1.0.3"
 
-# Plotting (for benchmarks)
-plotters = "0.3.7"
-
 # Util
 thiserror = "2.0.18"
 rand = "0.10.0"
+sysinfo = "0.38.4"

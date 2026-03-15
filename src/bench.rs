@@ -19,6 +19,7 @@ pub fn bench(
     instances: PathBuf,
     samples: usize,
     max_node_count: usize,
+    watch_ram: bool,
     solver: SolverArgs,
 ) -> std::io::Result<()> {
     let mut measurements = MeasurementCollection::default();
@@ -48,7 +49,7 @@ pub fn bench(
         for i in 1..=samples {
             print!("\tStarting run {i:>2}/{samples} ...   ");
             std::io::stdout().flush()?;
-            let bench = bench_program(solver.clone(), &p.path(), &vrp)?;
+            let bench = bench_program(solver.clone(), &p.path(), watch_ram, &vrp)?;
             if let Some(bench) = bench {
                 timings.push(bench);
             }
@@ -66,13 +67,16 @@ pub fn bench(
     }
 
     measurements.sort();
-    measurements.save(samples).map_err(std::io::Error::other)
+    measurements
+        .save(samples, watch_ram)
+        .map_err(std::io::Error::other)
     // generate_plot(measurements, samples).map_err(std::io::Error::other)
 }
 
 fn bench_program(
     solver: SolverArgs,
     instance: &Path,
+    watch_ram: bool,
     vrp: &Vrp,
 ) -> std::io::Result<Option<BenchResult>> {
     let (mut child, mut solutions) = ChildProcessWatcher::new_from_command(
@@ -80,6 +84,7 @@ fn bench_program(
         instance,
         ValidationMode::Bench,
         false,
+        watch_ram,
         &vrp.vrp_name,
     )?;
     loop {
@@ -99,6 +104,7 @@ fn bench_program(
         }
     }
     let total = child.exit_time();
+
     let comments: Vec<_> = solutions
         .measured_bench_labels()
         .map(|(l, d)| (l.to_owned(), d))
@@ -131,6 +137,7 @@ fn bench_program(
     Ok(Some(BenchResult {
         comments,
         total,
+        peak_ram: child.peak_ram().unwrap_or_default(),
         objective: solutions
             .iter()
             .map(|s| s.objective().unwrap())
@@ -167,21 +174,29 @@ impl MeasurementCollection {
         self.ceil.sort();
     }
 
-    fn save(&self, _samples: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    fn save(
+        &self,
+        _samples: usize,
+        include_ram: bool,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_secs();
 
         let csv_file = SETTINGS.benchmark_dir()?.join(format!("{}.csv", timestamp));
-        self.save_csv(&csv_file)?;
+        self.save_csv(&csv_file, include_ram)?;
         SETTINGS.invoke_plotter(&csv_file)?;
         Ok(())
     }
 
-    fn save_csv(&self, file: &Path) -> std::io::Result<()> {
+    fn save_csv(&self, file: &Path, include_ram: bool) -> std::io::Result<()> {
         let mut labels = vec![];
-        let mut csv =
-            String::from("instance-name, n, bks, edge-weight-type, objective, total-time");
+        let mut csv = String::from("instance-name, n, bks, edge-weight-type");
+        if include_ram {
+            csv.push_str(", peak-ram, objective, total-time");
+        } else {
+            csv.push_str(", objective, total-time");
+        }
         labels.extend(self.manhattan.labels());
         labels.extend(self.euclidian.labels());
         labels.extend(self.ceil.labels());
@@ -202,6 +217,10 @@ impl MeasurementCollection {
             let shared = format!("{}, {}, {}, {}", m.vrp_name, m.n, bks, m.metric);
             for b in &m.timings {
                 csv.push_str(&shared);
+                if include_ram {
+                    csv.push_str(", ");
+                    csv.push_str(&b.peak_ram.to_string());
+                }
                 csv.push_str(", ");
                 csv.push_str(&b.objective.to_string());
                 csv.push_str(", ");
@@ -287,6 +306,7 @@ impl Measurement {
 struct BenchResult {
     objective: u64,
     total: Duration,
+    peak_ram: u64,
     comments: Vec<(String, Duration)>,
 }
 impl BenchResult {

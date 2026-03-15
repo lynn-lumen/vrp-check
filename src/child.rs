@@ -9,6 +9,7 @@ use std::{
 };
 
 use bevy::ecs::resource::Resource;
+use sysinfo::{Pid, System};
 
 use crate::{
     SETTINGS,
@@ -26,6 +27,9 @@ pub struct ChildProcessWatcher {
     start_time: Instant,
     exit_time: Option<Instant>,
 
+    peak_ram: Option<u64>,
+    watch_ram: bool,
+
     command: Option<String>,
 }
 impl ChildProcessWatcher {
@@ -36,6 +40,8 @@ impl ChildProcessWatcher {
             exit_status: None,
             start_time: Instant::now(),
             exit_time: None,
+            peak_ram: None,
+            watch_ram: false,
             command: None,
         }
     }
@@ -44,6 +50,7 @@ impl ChildProcessWatcher {
         instance: &Path,
         validation: ValidationMode,
         auto_print_diagnostics: bool,
+        watch_ram: bool,
         vrp_name: &str,
     ) -> Result<(Self, SolutionCollection), Error> {
         let cache_file = (!solver.no_cache)
@@ -51,7 +58,7 @@ impl ChildProcessWatcher {
             .flatten();
         let (command, command_str) =
             SETTINGS.solver_command(solver.solver, solver.solver_args, instance)?;
-        let receiver = spawn_process(command)?;
+        let receiver = spawn_process(command, watch_ram)?;
 
         let child = Self {
             receiver: Some(receiver),
@@ -59,6 +66,8 @@ impl ChildProcessWatcher {
             exit_status: None,
             start_time: Instant::now(),
             exit_time: None,
+            peak_ram: None,
+            watch_ram,
             command: Some(command_str),
         };
         let mut solutions = SolutionCollection::new(validation, auto_print_diagnostics);
@@ -92,6 +101,11 @@ impl ChildProcessWatcher {
                         );
                     }
                     ChildProcessEvent::Error(err) => eprintln!("Internal error: {err}"),
+                    ChildProcessEvent::RamUsage(ram) => {
+                        if self.watch_ram {
+                            self.peak_ram = Some(self.peak_ram.unwrap_or(ram).max(ram));
+                        }
+                    }
                     ChildProcessEvent::Exit { exit_status, at } => {
                         self.exit_status = Some(exit_status);
                         self.exit_time = Some(at);
@@ -110,6 +124,10 @@ impl ChildProcessWatcher {
         self.exit_time
             .map(|t| t.duration_since(self.start_time))
             .unwrap_or(Duration::MAX)
+    }
+
+    pub fn peak_ram(&self) -> Option<u64> {
+        self.peak_ram
     }
 }
 #[derive(Debug, Clone, Copy)]
@@ -140,16 +158,46 @@ enum ChildProcessEvent {
         exit_status: ExitStatus,
         at: Instant,
     },
+    RamUsage(u64),
     Error(Error),
 }
 
-fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Error> {
+fn spawn_process(
+    mut command: Command,
+    watch_ram: bool,
+) -> Result<Receiver<ChildProcessEvent>, Error> {
     let (sender, receiver) = channel();
+    let (kill_sender, kill_receiver) = channel();
 
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()?;
+
+    let pid = Pid::from_u32(child.id());
+    let ram_sender = sender.clone();
+    if sysinfo::IS_SUPPORTED_SYSTEM && watch_ram {
+        thread::spawn(move || {
+            let mut system = System::new();
+            let mut was_spawned = false;
+            loop {
+                system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+                if let Some(process) = system.process(pid) {
+                    was_spawned = true;
+                    let ram = process.memory();
+                    if ram_sender.send(ChildProcessEvent::RamUsage(ram)).is_err() {
+                        break;
+                    }
+                } else if was_spawned {
+                    break;
+                }
+                if kill_receiver.try_recv().is_ok() {
+                    break;
+                }
+            }
+        });
+    }
+
     let mut std_out = child.stdout.take().unwrap();
     thread::spawn(move || {
         let mut string_buffer = String::new();
@@ -193,6 +241,7 @@ fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Er
             if send_err {
                 // The app was closed. Close the child process and terminate.
                 child.kill().expect("Failed to kill the child process.");
+                let _ = kill_sender.send(());
                 break;
             }
 
@@ -219,6 +268,7 @@ fn spawn_process(mut command: Command) -> Result<Receiver<ChildProcessEvent>, Er
                         exit_status,
                         at: Instant::now(),
                     });
+                    let _ = kill_sender.send(());
                     break;
                 }
                 Ok(None) => (),
