@@ -32,7 +32,12 @@ pub fn bench(
         if !p.file_type()?.is_file() {
             continue;
         }
-        let vrp = match Vrp::from_serialized(std::fs::read_to_string(p.path())?) {
+        let vrp_name = p
+            .path()
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or("<unknown-instance>".to_owned());
+        let vrp = match Vrp::from_serialized(std::fs::read_to_string(p.path())?, vrp_name) {
             Ok(vrp) => vrp,
             Err(err) => {
                 eprintln!("{err}");
@@ -59,13 +64,12 @@ pub fn bench(
                 vrp_id: vrp.hashed_id(),
                 vrp_name: p.path().file_name().unwrap().to_string_lossy().to_string(),
                 n: vrp.node_coords.len(),
-                bks: SETTINGS.get_bks(vrp.hashed_id()),
+                bks: SETTINGS.get_bks(&vrp.vrp_name),
                 metric: vrp.edge_weight_type,
                 timings,
             },
         );
     }
-    let _ = SETTINGS.save_bks();
 
     measurements.sort();
     measurements.save(samples).map_err(std::io::Error::other)
@@ -82,7 +86,7 @@ fn bench_program(
         instance,
         ValidationMode::Bench,
         false,
-        vrp.hashed_id(),
+        &vrp.vrp_name,
     )?;
     loop {
         match child.status() {
@@ -122,7 +126,7 @@ fn bench_program(
     }
     for solution in solutions.iter() {
         if solutions.state().is_ok() {
-            SETTINGS.update_bks(vrp.hashed_id(), solution.objective().unwrap());
+            SETTINGS.update_bks(&vrp.vrp_name, solution, solutions.source());
         } else {
             println!();
             solution.print_diagnostics(solutions.source())?;

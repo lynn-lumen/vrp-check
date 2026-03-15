@@ -13,11 +13,12 @@ use bevy::{ecs::resource::Resource, math::Vec2, platform::hash::FixedHasher, ref
 
 #[derive(Debug, Clone, Resource, Hash)]
 pub struct Vrp {
+    pub vrp_name: String,
     pub instance: VrpInstance,
     pub meta: VrpMetadata,
 }
 impl Vrp {
-    pub fn from_serialized(ser: String) -> Result<Self, VrpParseError> {
+    pub fn from_serialized(ser: String, vrp_name: String) -> Result<Self, VrpParseError> {
         let file = parse_vrp(ser)?;
         let mut node_coords =
             HashMap::with_capacity_and_hasher(file.node_coords.len(), FixedHasher);
@@ -41,6 +42,7 @@ impl Vrp {
             kunden_nummer_coords.insert(n.kunden_nummer, Vec2::new(n.x as f32, n.y as f32));
         }
         Ok(Self {
+            vrp_name,
             meta: VrpMetadata {
                 name: file.name.unwrap_or_default(),
                 comment: file.comment.unwrap_or_default(),

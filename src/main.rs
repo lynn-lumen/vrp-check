@@ -12,7 +12,7 @@ use crate::{
     bench::bench,
     child::{ChildProcessStatus, ChildProcessWatcher},
     cli::{Cli, CommandAction, GuiCondition, SolverArgs},
-    settings::VrpSettings,
+    settings::Settings,
     solution::{SolutionCollection, ValidationMode},
     vrp::Vrp,
 };
@@ -28,17 +28,12 @@ mod settings;
 mod solution;
 mod vrp;
 
-pub static SETTINGS: LazyLock<VrpSettings> = LazyLock::new(|| {
-    let Ok(settings) = std::fs::read_to_string("vrp-check.toml") else {
-        return VrpSettings::default();
-    };
-    toml::from_str(&settings)
-        .inspect_err(|err| eprintln!("Failed to parse settings: {err}"))
-        .unwrap_or_default()
-});
+pub static SETTINGS: LazyLock<Settings> = LazyLock::new(settings::load_vrp_settings);
 
 fn main() -> Result<(), std::io::Error> {
     let cli = Cli::parse();
+    LazyLock::force(&SETTINGS);
+
     match cli.command {
         CommandAction::Verify {
             solver,
@@ -71,14 +66,18 @@ fn verify(
     instance: PathBuf,
     gui_condition: GuiCondition,
 ) -> std::io::Result<()> {
-    let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
+    let vrp_name = instance
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or("<unknown-instance>".to_owned());
+    let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?, vrp_name).unwrap();
 
     let (mut child, mut solutions) = ChildProcessWatcher::new_from_command(
         solver,
         &instance,
         ValidationMode::Relaxed,
         true,
-        vrp.hashed_id(),
+        &vrp.vrp_name,
     )?;
 
     loop {
@@ -105,7 +104,11 @@ fn verify(
 }
 
 fn view_instance(instance: PathBuf, solutions: bool) -> std::io::Result<()> {
-    let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
+    let vrp_name = instance
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or("<unknown-instance>".to_owned());
+    let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?, vrp_name).unwrap();
 
     let solutions = if solutions {
         SolutionCollection::from_cached(&vrp, ValidationMode::Relaxed, true)
@@ -120,7 +123,11 @@ fn view_instance(instance: PathBuf, solutions: bool) -> std::io::Result<()> {
 }
 
 fn downsample(instance: PathBuf, increment: NonZeroUsize) -> std::io::Result<()> {
-    let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?).unwrap();
+    let vrp_name = instance
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or("<unknown-instance>".to_owned());
+    let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?, vrp_name).unwrap();
     let increment = increment.get();
 
     let target_dir = instance.with_extension("");

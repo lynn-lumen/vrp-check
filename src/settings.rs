@@ -14,130 +14,10 @@ use crate::{
     solution::{Solution, SolutionState},
 };
 
-#[derive(Debug, Default, Deserialize)]
-pub struct VrpSettings {
-    solver: Option<PathBuf>,
-    #[serde(default)]
-    solver_args: Vec<String>,
-
-    store_dir: Option<PathBuf>,
-    bks: RwLock<Option<BTreeMap<u64, u64>>>,
-}
-impl VrpSettings {
-    pub fn benchmark_dir(&self) -> std::io::Result<PathBuf> {
-        self.store_dir
-            .as_ref()
-            .map(|p| p.join("bench"))
-            .ok_or(Error::other("No store dir has been configured."))
-    }
-    pub fn cache_dir(&self) -> std::io::Result<PathBuf> {
-        self.store_dir
-            .as_ref()
-            .map(|p| p.join("cache"))
-            .ok_or(Error::other("No store dir has been configured."))
-    }
-    fn bks_file(&self) -> std::io::Result<PathBuf> {
-        self.store_dir
-            .as_ref()
-            .map(|p| p.join("bks.toml"))
-            .ok_or(Error::other("No store dir has been configured."))
-    }
-
-    pub fn solver_command(
-        &self,
-        solver: Option<PathBuf>,
-        args: Vec<String>,
-        instance: &Path,
-    ) -> std::io::Result<(Command, String)> {
-        let solver_path = solver.or_else(|| self.solver.clone()).ok_or(Error::other(
-            "No solver has been configured. Please specify one via the CLI or the config file.",
-        ))?;
-        let mut command = Command::new(&solver_path);
-        command.arg(instance).args(&self.solver_args).args(&args);
-
-        let mut command_str = String::new();
-        command_str.push_str(&solver_path.to_string_lossy());
-        command_str.push(' ');
-        command_str.push_str(&instance.to_string_lossy());
-        for arg in self.solver_args.iter().chain(&args) {
-            command_str.push(' ');
-            command_str.push_str(arg);
-        }
-
-        Ok((command, command_str))
-    }
-
-    pub fn clear_cache(&self, best_objectives: bool, benchmarks: bool) -> std::io::Result<()> {
-        let Some(store_dir) = &self.store_dir else {
-            return Ok(());
-        };
-        if !std::fs::exists(store_dir).unwrap_or_default() {
-            return Ok(());
-        }
-
-        let _ = std::fs::remove_dir_all(store_dir.join("cache"));
-        if best_objectives {
-            let _ = std::fs::remove_file(store_dir.join("bks.toml"));
-        }
-        if benchmarks {
-            let _ = std::fs::remove_dir_all(store_dir.join("bench"));
-        }
-
-        Ok(())
-    }
-
-    pub fn get_bks(&self, vrp_id: u64) -> Option<u64> {
-        self.bks.clear_poison();
-        let mut bks = self.bks.write().ok()?;
-        let Some(bks) = &mut *bks else {
-            let Ok(bks_file) = self.bks_file() else {
-                *bks = Some(BTreeMap::default());
-                return None;
-            };
-            let Ok(settings) = std::fs::read_to_string(bks_file) else {
-                *bks = Some(BTreeMap::default());
-                return None;
-            };
-
-            let parsed: BTreeMap<u64, u64> = toml::from_str(&settings)
-                .inspect_err(|err| eprintln!("Failed to parse bks: {err}"))
-                .unwrap_or_default();
-            let best_known = parsed.get(&vrp_id).copied();
-            *bks = Some(parsed);
-
-            return best_known;
-        };
-        bks.get(&vrp_id).copied()
-    }
-    pub fn update_bks(&self, vrp_id: u64, objective: u64) -> u64 {
-        let old = self.get_bks(vrp_id);
-        if old.is_none_or(|o| o > objective)
-            && let Ok(mut bks) = self.bks.write()
-        {
-            bks.get_or_insert_default().insert(vrp_id, objective);
-            return objective;
-        }
-        old.unwrap_or(objective)
-    }
-    pub fn save_bks(&self) -> std::io::Result<()> {
-        let Ok(bks) = self.bks.read() else {
-            return Ok(());
-        };
-        let Some(bks) = &*bks else {
-            return Ok(());
-        };
-        let bks_file = self.bks_file()?;
-        if let Some(parent) = bks_file.parent().take_if(|p| !p.exists()) {
-            std::fs::create_dir_all(parent)?;
-        };
-        std::fs::write(bks_file, toml::to_string(bks).unwrap())
-    }
-}
-
-fn load_vrp_settings() -> Option<Settings> {
+pub fn load_vrp_settings() -> Settings {
     const VRP_CHECK_SETTINGS_PATH: &str = "vrp-check.toml";
     if !std::fs::exists(VRP_CHECK_SETTINGS_PATH).is_ok_and(|exists| exists) {
-        return None;
+        return Settings::default();
     }
     let settings = match std::fs::read_to_string(VRP_CHECK_SETTINGS_PATH) {
         Ok(settings) => settings,
@@ -162,31 +42,25 @@ fn load_vrp_settings() -> Option<Settings> {
         }
     };
 
-    let objectives = {
-        let calc = settings.store_dir.as_ref().map(|p| p.join("bks.toml"));
-        let calc = load_bks(calc.as_ref(), "calculated");
-        let exte = load_bks(settings.external_bks_objectives.as_ref(), "external");
-
-        let mut objectives = calc.clone();
-        for (k, v) in exte.iter() {
-            let entry = objectives.entry(k.clone()).or_insert(*v);
-            *entry = (*entry).min(*v);
-        }
-        objectives
-    };
-    Some(Settings {
+    let bks_objectives = settings.store_dir.as_ref().map(|p| p.join("bks.toml"));
+    let bks_objectives = load_bks(bks_objectives.as_ref(), "calculated");
+    let external_bks_objectives = load_bks(settings.external_bks_objectives.as_ref(), "external");
+    Settings {
         external_bks: settings.external_bks,
-        bks_objectives: RwLock::new(objectives),
+        bks_objectives: RwLock::new(bks_objectives),
+        external_bks_objectives,
         solver: settings.solver,
         plotter: settings.plotter,
         store_dir: settings.store_dir,
-    })
+    }
 }
 
-struct Settings {
+#[derive(Debug, Default)]
+pub struct Settings {
     store_dir: Option<PathBuf>,
 
     external_bks: Option<PathBuf>,
+    external_bks_objectives: BTreeMap<String, u64>,
     bks_objectives: RwLock<BTreeMap<String, u64>>,
 
     solver: Option<CommandRepr>,
@@ -199,7 +73,7 @@ impl Settings {
             .map(|p| p.join("bench"))
             .ok_or(Error::other("No store dir has been configured."))
     }
-    pub fn cache_dir(&self) -> std::io::Result<PathBuf> {
+    fn cache_dir(&self) -> std::io::Result<PathBuf> {
         self.store_dir
             .as_ref()
             .map(|p| p.join("cache"))
@@ -216,6 +90,11 @@ impl Settings {
             .as_ref()
             .map(|p| p.join("bks"))
             .ok_or(Error::other("No store dir has been configured."))
+    }
+
+    pub fn cache_file(&self, vrp_name: &str) -> std::io::Result<PathBuf> {
+        self.cache_dir()
+            .map(|d| d.join(vrp_name).with_added_extension(".sol"))
     }
 
     pub fn solver_command(
@@ -256,14 +135,18 @@ impl Settings {
 
         Ok((command, command_str))
     }
-
-    pub fn get_bks(&self, vrp_name: &str) -> Option<u64> {
+    pub fn get_personal_bks(&self, vrp_name: &str) -> Option<u64> {
         self.bks_objectives.clear_poison();
         let bks = self.bks_objectives.read().ok()?;
         bks.get(vrp_name).copied()
     }
+    pub fn get_bks(&self, vrp_name: &str) -> Option<u64> {
+        let calc = self.get_personal_bks(vrp_name);
+        let exte = self.external_bks_objectives.get(vrp_name).copied();
+        calc.map(|c| exte.map(|e| e.min(c)).unwrap_or(c)).or(exte)
+    }
     pub fn update_bks(&self, vrp_name: &str, solution: &Solution, source: &SourceLayout) -> u64 {
-        let old = self.get_bks(vrp_name);
+        let old = self.get_personal_bks(vrp_name);
         if matches!(
             solution.state(),
             SolutionState::Invalid | SolutionState::Unparsable
@@ -284,7 +167,7 @@ impl Settings {
             if let Ok(bks_dir) = self.bks_dir() {
                 let _ = std::fs::create_dir_all(&bks_dir);
                 let _ = std::fs::write(
-                    bks_dir.join(vrp_name).with_extension(".sol"),
+                    bks_dir.join(vrp_name).with_added_extension(".sol"),
                     source.as_str(),
                 );
             };
@@ -292,6 +175,26 @@ impl Settings {
             return new;
         }
         old.map(|o| o.min(new)).unwrap_or(new)
+    }
+
+    pub fn clear_cache(&self, best_objectives: bool, benchmarks: bool) -> std::io::Result<()> {
+        let Some(store_dir) = &self.store_dir else {
+            return Ok(());
+        };
+        if !std::fs::exists(store_dir).unwrap_or_default() {
+            return Ok(());
+        }
+
+        let _ = std::fs::remove_dir_all(self.cache_dir()?);
+        if best_objectives {
+            let _ = std::fs::remove_file(self.bks_file()?);
+            let _ = std::fs::remove_dir_all(self.bks_dir()?);
+        }
+        if benchmarks {
+            let _ = std::fs::remove_dir_all(self.benchmark_dir()?);
+        }
+
+        Ok(())
     }
 }
 
@@ -308,7 +211,7 @@ fn load_bks(path: Option<&PathBuf>, kind: &str) -> BTreeMap<String, u64> {
             );
             return BTreeMap::default();
         };
-        let objectives = match std::fs::read_to_string("vrp-check.toml") {
+        let objectives = match std::fs::read_to_string(path) {
             Ok(settings) => settings,
             Err(err) => {
                 let _ = write_diagnostic_detatched(

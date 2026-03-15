@@ -352,9 +352,7 @@ impl SolutionCollection {
         validation: ValidationMode,
         auto_print_diagnostics: bool,
     ) -> std::io::Result<Self> {
-        let vrp_hash = vrp.hashed_id();
-
-        let solutions_path = SETTINGS.cache_dir()?.join(format!("{vrp_hash}.vrpsol"));
+        let solutions_path = SETTINGS.cache_file(&vrp.vrp_name)?;
         let source = std::fs::read_to_string(&solutions_path)?;
         Ok(Self::from_completed(
             source,
