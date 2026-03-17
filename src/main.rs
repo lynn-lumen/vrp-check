@@ -11,8 +11,9 @@ use std::{num::NonZeroUsize, path::PathBuf, sync::LazyLock};
 use crate::{
     bench::bench,
     child::{ChildProcessStatus, ChildProcessWatcher},
-    cli::{Cli, CommandAction, GuiCondition, SolverArgs},
-    settings::Settings,
+    cli::{Cli, CommandAction, GuiCondition, SolutionSource, SolverArgs},
+    diagnostics::{Severity, write_diagnostic_detatched},
+    settings::{Settings, SettingsError},
     solution::{SolutionCollection, ValidationMode},
     vrp::Vrp,
 };
@@ -30,7 +31,7 @@ mod vrp;
 
 pub static SETTINGS: LazyLock<Settings> = LazyLock::new(settings::load_vrp_settings);
 
-fn main() -> Result<(), std::io::Error> {
+fn main() -> Result<(), SettingsError> {
     let cli = Cli::parse();
     LazyLock::force(&SETTINGS);
 
@@ -39,11 +40,11 @@ fn main() -> Result<(), std::io::Error> {
             solver,
             instance,
             gui,
-        } => verify(solver, instance, gui),
+        } => verify(solver, instance, gui).map_err(SettingsError::Io),
         CommandAction::ViewInstance {
             instance,
             solutions,
-        } => view_instance(instance, solutions),
+        } => view_instance(instance, solutions).map_err(SettingsError::Io),
         CommandAction::ClearCache {
             best_objectives,
             benchmarks,
@@ -54,11 +55,13 @@ fn main() -> Result<(), std::io::Error> {
             max_node_count,
             watch_ram,
             solver,
-        } => bench(instances, samples, max_node_count, watch_ram, solver),
+        } => {
+            bench(instances, samples, max_node_count, watch_ram, solver).map_err(SettingsError::Io)
+        }
         CommandAction::Downsample {
             instance,
             increment,
-        } => downsample(instance, increment),
+        } => downsample(instance, increment).map_err(SettingsError::Io),
     }
 }
 
@@ -105,18 +108,28 @@ fn verify(
     Ok(())
 }
 
-fn view_instance(instance: PathBuf, solutions: bool) -> std::io::Result<()> {
+fn view_instance(
+    instance: PathBuf,
+    solution_source: Option<SolutionSource>,
+) -> std::io::Result<()> {
     let vrp_name = instance
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or("<unknown-instance>".to_owned());
     let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?, vrp_name).unwrap();
 
-    let solutions = if solutions {
-        SolutionCollection::from_cached(&vrp, ValidationMode::Relaxed, true)
-            .unwrap_or(SolutionCollection::new(ValidationMode::Relaxed, true))
-    } else {
-        SolutionCollection::new(ValidationMode::Relaxed, true)
+    let solutions =
+        SolutionCollection::from_cached(&vrp, ValidationMode::Relaxed, true, solution_source);
+    let solutions = match solutions {
+        Ok(solutions) => solutions,
+        Err(err) => {
+            let _ = write_diagnostic_detatched(
+                std::io::stderr(),
+                Severity::Error,
+                &format!("Failed to load the requested solutions: {err}"),
+            );
+            SolutionCollection::new(ValidationMode::Relaxed, true)
+        }
     };
 
     let child = ChildProcessWatcher::new_unconnected();

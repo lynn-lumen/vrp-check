@@ -1,21 +1,21 @@
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
-    io::Error,
     ops::Deref,
     path::{Path, PathBuf},
     process::{Command, exit},
     sync::RwLock,
 };
+use thiserror::Error;
 
 use crate::{
     diagnostics::{Severity, write_diagnostic_detatched},
     parsing::SourceLayout,
     solution::{Solution, SolutionState},
 };
+const VRP_CHECK_SETTINGS_PATH: &str = "vrp-check.toml";
 
 pub fn load_vrp_settings() -> Settings {
-    const VRP_CHECK_SETTINGS_PATH: &str = "vrp-check.toml";
     if !std::fs::exists(VRP_CHECK_SETTINGS_PATH).is_ok_and(|exists| exists) {
         return Settings::default();
     }
@@ -67,34 +67,76 @@ pub struct Settings {
     plotter: Option<CommandRepr>,
 }
 impl Settings {
-    pub fn benchmark_dir(&self) -> std::io::Result<PathBuf> {
+    pub fn benchmark_dir(&self) -> Result<PathBuf, SettingsError> {
         self.store_dir
             .as_ref()
             .map(|p| p.join("bench"))
-            .ok_or(Error::other("No store dir has been configured."))
+            .ok_or(SettingsError::MissingStoreDir)
     }
-    fn cache_dir(&self) -> std::io::Result<PathBuf> {
+    fn cache_dir(&self) -> Result<PathBuf, SettingsError> {
         self.store_dir
             .as_ref()
             .map(|p| p.join("cache"))
-            .ok_or(Error::other("No store dir has been configured."))
+            .ok_or(SettingsError::MissingStoreDir)
     }
-    fn bks_file(&self) -> std::io::Result<PathBuf> {
+    fn bks_file(&self) -> Result<PathBuf, SettingsError> {
         self.store_dir
             .as_ref()
             .map(|p| p.join("bks.toml"))
-            .ok_or(Error::other("No store dir has been configured."))
+            .ok_or(SettingsError::MissingStoreDir)
     }
-    fn bks_dir(&self) -> std::io::Result<PathBuf> {
+    fn bks_dir(&self) -> Result<PathBuf, SettingsError> {
         self.store_dir
             .as_ref()
             .map(|p| p.join("bks"))
-            .ok_or(Error::other("No store dir has been configured."))
+            .ok_or(SettingsError::MissingStoreDir)
     }
 
-    pub fn cache_file(&self, vrp_name: &str) -> std::io::Result<PathBuf> {
+    pub fn cache_file(&self, vrp_name: &str) -> Result<PathBuf, SettingsError> {
         self.cache_dir()
-            .map(|d| d.join(vrp_name).with_added_extension(".sol"))
+            .map(|d| d.join(vrp_name).with_added_extension("sol"))
+    }
+
+    pub fn last_solution(&self, vrp_name: &str) -> Result<String, SettingsError> {
+        let file = self.cache_file(vrp_name)?;
+        if !file.exists() {
+            return Err(SettingsError::InexistentFile(file));
+        }
+        std::fs::read_to_string(file).map_err(SettingsError::Io)
+    }
+    pub fn external_solution(&self, vrp_name: &str) -> Result<String, SettingsError> {
+        let file = self
+            .external_bks
+            .as_ref()
+            .map(|d| d.join(vrp_name).with_added_extension("sol"))
+            .ok_or(SettingsError::MissingExternalSolutions)?;
+        if !file.exists() {
+            return Err(SettingsError::InexistentFile(file));
+        }
+        std::fs::read_to_string(file).map_err(SettingsError::Io)
+    }
+    pub fn best_personal_solution(&self, vrp_name: &str) -> Result<String, SettingsError> {
+        let file = self
+            .bks_dir()
+            .map(|d| d.join(vrp_name).with_added_extension("sol"))?;
+        if !file.exists() {
+            return Err(SettingsError::InexistentFile(file));
+        }
+        std::fs::read_to_string(file).map_err(SettingsError::Io)
+    }
+    pub fn best_solution(&self, vrp_name: &str) -> Result<String, SettingsError> {
+        match (self.get_bks(vrp_name), self.get_personal_bks(vrp_name)) {
+            (None, None) => Err(SettingsError::NoSolutionExists),
+            (Some(_), None) => self.external_solution(vrp_name),
+            (None, Some(_)) => self.best_personal_solution(vrp_name),
+            (Some(all_time), Some(personal)) => {
+                if all_time < personal {
+                    self.external_solution(vrp_name)
+                } else {
+                    self.best_personal_solution(vrp_name)
+                }
+            }
+        }
     }
 
     pub fn solver_command(
@@ -180,7 +222,7 @@ impl Settings {
             if let Ok(bks_dir) = self.bks_dir() {
                 let _ = std::fs::create_dir_all(&bks_dir);
                 let _ = std::fs::write(
-                    bks_dir.join(vrp_name).with_added_extension(".sol"),
+                    bks_dir.join(vrp_name).with_added_extension("sol"),
                     source.as_str(),
                 );
             };
@@ -190,7 +232,11 @@ impl Settings {
         old.map(|o| o.min(new)).unwrap_or(new)
     }
 
-    pub fn clear_cache(&self, best_objectives: bool, benchmarks: bool) -> std::io::Result<()> {
+    pub fn clear_cache(
+        &self,
+        best_objectives: bool,
+        benchmarks: bool,
+    ) -> Result<(), SettingsError> {
         let Some(store_dir) = &self.store_dir else {
             return Ok(());
         };
@@ -271,4 +317,24 @@ struct CommandRepr {
     command: PathBuf,
     #[serde(default)]
     args: Vec<String>,
+}
+
+#[derive(Debug, Error)]
+pub enum SettingsError {
+    #[error("No solution to this instance exists.")]
+    NoSolutionExists,
+    #[error(
+        "No store directory has been configured. You can specify one in your '{VRP_CHECK_SETTINGS_PATH}'."
+    )]
+    MissingStoreDir,
+    #[error("No solver has been configured and no solver was specified in the command.")]
+    MissingSolver,
+    #[error(
+        "No directory containing external solutions has been configured. You can specify the directory in your '{VRP_CHECK_SETTINGS_PATH}'."
+    )]
+    MissingExternalSolutions,
+    #[error("The file '{0}' could not be read because it doesn't exist.")]
+    InexistentFile(PathBuf),
+    #[error("An IO-error occured: {0}")]
+    Io(std::io::Error),
 }

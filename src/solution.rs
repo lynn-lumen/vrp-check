@@ -6,7 +6,9 @@ use thiserror::Error;
 use crate::{
     SETTINGS,
     check::{Diagnostic, SolutionDiagnostics},
+    cli::SolutionSource,
     parsing::{Line, Loc, SourceLayout, Span},
+    settings::SettingsError,
     vrp::Vrp,
 };
 
@@ -351,9 +353,26 @@ impl SolutionCollection {
         vrp: &Vrp,
         validation: ValidationMode,
         auto_print_diagnostics: bool,
-    ) -> std::io::Result<Self> {
-        let solutions_path = SETTINGS.cache_file(&vrp.vrp_name)?;
-        let source = std::fs::read_to_string(&solutions_path)?;
+        solution_source: Option<SolutionSource>,
+    ) -> Result<Self, SettingsError> {
+        let source = if let Some(source) = solution_source {
+            match source {
+                SolutionSource::None => return Ok(Self::new(validation, auto_print_diagnostics)),
+                SolutionSource::Last => SETTINGS.last_solution(&vrp.vrp_name)?,
+                SolutionSource::External => SETTINGS.external_solution(&vrp.vrp_name)?,
+                SolutionSource::Best => SETTINGS.best_solution(&vrp.vrp_name)?,
+                SolutionSource::BestComputed => SETTINGS.best_personal_solution(&vrp.vrp_name)?,
+            }
+        } else {
+            let Ok(file) = SETTINGS.last_solution(&vrp.vrp_name) else {
+                return Ok(Self::new(validation, auto_print_diagnostics));
+            };
+            let Ok(source) = std::fs::read_to_string(&file) else {
+                return Ok(Self::new(validation, auto_print_diagnostics));
+            };
+            source
+        };
+
         Ok(Self::from_completed(
             source,
             vrp,
@@ -372,11 +391,12 @@ impl SolutionCollection {
         for line in source.lines() {
             me.add_line(line, None, vrp);
         }
+        me.finish(vrp);
         me
     }
 
     pub fn with_source_file(mut self, file: PathBuf) -> Self {
-        self.source.set_source_file(file);
+        let _ = self.source.set_source_file(file);
         self
     }
 

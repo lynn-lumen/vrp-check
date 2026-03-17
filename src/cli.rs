@@ -29,9 +29,9 @@ pub enum CommandAction {
     ViewInstance {
         /// The path to the instance.
         instance: PathBuf,
-        /// Toggle whether to show cached solutions
-        #[arg(long, short, default_value = "true")]
-        solutions: bool,
+        /// Select what solution (if any) to show. If left unspecified, will default to [last].
+        #[arg(long, short, default_value = "last")]
+        solutions: Option<SolutionSource>,
     },
     /// Clear cached solutions, optionally including the best known solutions/objectives or benchmarks.
     ClearCache {
@@ -109,4 +109,18 @@ pub struct SolverArgs {
     /// Arguments for the solver. Anything you pass in here will be passed as is to the solver.
     #[arg(last = true)]
     pub solver_args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum SolutionSource {
+    /// Do not show a previously computed solution.
+    None,
+    /// Show the last solution that was computed and cached.
+    Last,
+    /// Show the best available solution. This can be either an external solution or the best solution that was computed.
+    Best,
+    /// Show the best solution that was computed.
+    BestComputed,
+    /// Show the external solution.
+    External,
 }

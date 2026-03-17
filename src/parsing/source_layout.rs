@@ -16,7 +16,7 @@ impl CachedFile {
         Ok(Self { path, file })
     }
     pub fn write_line(&mut self, line: &str) {
-        writeln!(self.file, "{line}");
+        let _ = writeln!(self.file, "{line}");
     }
 }
 
