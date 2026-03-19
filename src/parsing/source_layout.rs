@@ -27,6 +27,14 @@ pub struct SourceLayout {
     lines: Vec<Range<usize>>,
 }
 impl SourceLayout {
+    pub fn new(source: &str) -> Self {
+        let mut me = Self::default();
+        for line in source.lines() {
+            me.push_line(line);
+        }
+        me
+    }
+
     pub fn set_source_file(&mut self, path: PathBuf) -> std::io::Result<()> {
         self.file = Some(CachedFile::new(path)?);
         Ok(())

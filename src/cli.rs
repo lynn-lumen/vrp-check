@@ -30,7 +30,7 @@ pub enum CommandAction {
         /// The path to the instance.
         instance: PathBuf,
         /// Select what solution (if any) to show. If left unspecified, will default to [last].
-        #[arg(long, short, default_value = "last")]
+        #[arg(long, short)]
         solutions: Option<SolutionSource>,
     },
     /// Clear cached solutions, optionally including the best known solutions/objectives or benchmarks.

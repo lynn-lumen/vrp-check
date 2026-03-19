@@ -6,7 +6,7 @@
 #![feature(btree_set_entry)]
 use clap::Parser;
 use rand::RngExt;
-use std::{num::NonZeroUsize, path::PathBuf, sync::LazyLock};
+use std::{num::NonZeroUsize, path::PathBuf, process::exit, sync::LazyLock};
 
 use crate::{
     bench::bench,
@@ -74,7 +74,17 @@ fn verify(
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or("<unknown-instance>".to_owned());
-    let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?, vrp_name).unwrap();
+    let vrp = match Vrp::from_serialized(
+        std::fs::read_to_string(&instance)?,
+        vrp_name,
+        instance.clone(),
+    ) {
+        Ok(vrp) => vrp,
+        Err(err) => {
+            err.print_diagnostics();
+            exit(0);
+        }
+    };
 
     let (mut child, mut solutions) = ChildProcessWatcher::new_from_command(
         solver,
@@ -116,7 +126,13 @@ fn view_instance(
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or("<unknown-instance>".to_owned());
-    let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?, vrp_name).unwrap();
+    let vrp = match Vrp::from_serialized(std::fs::read_to_string(&instance)?, vrp_name, instance) {
+        Ok(vrp) => vrp,
+        Err(err) => {
+            err.print_diagnostics();
+            exit(0);
+        }
+    };
 
     let solutions =
         SolutionCollection::from_cached(&vrp, ValidationMode::Relaxed, true, solution_source);
@@ -142,7 +158,17 @@ fn downsample(instance: PathBuf, increment: NonZeroUsize) -> std::io::Result<()>
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or("<unknown-instance>".to_owned());
-    let vrp = Vrp::from_serialized(std::fs::read_to_string(&instance)?, vrp_name).unwrap();
+    let vrp = match Vrp::from_serialized(
+        std::fs::read_to_string(&instance)?,
+        vrp_name,
+        instance.clone(),
+    ) {
+        Ok(vrp) => vrp,
+        Err(err) => {
+            err.print_diagnostics();
+            exit(0);
+        }
+    };
     let increment = increment.get();
 
     let target_dir = instance.with_extension("");

@@ -5,11 +5,17 @@ use std::{
     hash::{BuildHasher, Hash},
     num::ParseIntError,
     ops::{Deref, DerefMut},
+    path::PathBuf,
     str::FromStr,
 };
 use thiserror::Error;
 
 use bevy::{ecs::resource::Resource, math::Vec2, platform::hash::FixedHasher, reflect::Reflect};
+
+use crate::{
+    diagnostics::{Severity, write_diagnostic_at, write_diagnostic_at_spans},
+    parsing::{Line, Loc, SourceLayout, Span},
+};
 
 #[derive(Debug, Clone, Resource, Hash)]
 pub struct Vrp {
@@ -18,8 +24,18 @@ pub struct Vrp {
     pub meta: VrpMetadata,
 }
 impl Vrp {
-    pub fn from_serialized(ser: String, vrp_name: String) -> Result<Self, VrpParseError> {
-        let file = parse_vrp(ser)?;
+    pub fn from_serialized(
+        ser: String,
+        vrp_name: String,
+        _path: PathBuf,
+    ) -> Result<Self, VrpErrorCollection> {
+        let source = SourceLayout::new(&ser);
+        //  _ = source.set_source_file(path);
+        let file = match Vrp2::from_serialized(&source, source.iter_lines_from(Line::from(0))) {
+            Ok(f) => f,
+            Err(errors) => return Err(VrpErrorCollection { source, errors }),
+        };
+
         let mut node_coords =
             HashMap::with_capacity_and_hasher(file.node_coords.len(), FixedHasher);
         let mut kunden_nummer_coords =
@@ -147,24 +163,9 @@ pub struct VrpMetadata {
 #[derive(Debug, Clone, Copy, Hash, Reflect)]
 pub struct NodeCoord {
     pub kunden_nummer: u32,
-    pub x: u32,
-    pub y: u32,
+    pub x: i32,
+    pub y: i32,
     pub demand: u32,
-}
-
-#[derive(Debug, Clone)]
-struct VrpFile {
-    name: Option<String>,
-    comment: Option<String>,
-    #[allow(unused)]
-    r#type: VrpType,
-    #[allow(unused)]
-    dimension: Option<usize>,
-    edge_weight_type: EdgeWeightType,
-    capacity: u32,
-    node_coords: Vec<NodeCoordFile>,
-    demand: HashMap<u32, u32, FixedHasher>,
-    depot: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -231,35 +232,39 @@ pub enum ParseEdgeWeightTypeError {
 #[derive(Debug, Clone, Copy)]
 struct NodeCoordFile {
     kunden_nummer: u32,
-    x: u32,
-    y: u32,
+    x: i32,
+    y: i32,
 }
-impl FromStr for NodeCoordFile {
-    type Err = ParseNodeCoordError;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let values: Vec<_> = s.split_ascii_whitespace().collect();
-        match *values.as_slice() {
-            [] => Err(Self::Err::Empty),
+impl NodeCoordFile {
+    fn from_loc_str(s: Loc<&str>) -> Result<Self, Loc<ParseNodeCoordError>> {
+        let tokens: Vec<_> = s.tokens().collect();
+        match *tokens.as_slice() {
+            [] => Err(Loc::new(ParseNodeCoordError::Empty, s.span())),
             [kunden_nummer, x, y] => {
-                let kunden_nummer = kunden_nummer
-                    .parse()
-                    .map_err(|err| ParseNodeCoordError::ParseIntError("Kunden-Nummer", err))?;
-                let x = x
-                    .parse()
-                    .map_err(|err| ParseNodeCoordError::ParseIntError("x", err))?;
-                let y = y
-                    .parse()
-                    .map_err(|err| ParseNodeCoordError::ParseIntError("y", err))?;
+                let kunden_nummer: u32 =
+                    *kunden_nummer.parse().map_err(|err: Loc<ParseIntError>| {
+                        err.map(|err| ParseNodeCoordError::ParseIntError("Kunden-Nummer", err))
+                    })?;
+                let x = *x.parse().map_err(|err: Loc<ParseIntError>| {
+                    err.map(|err| ParseNodeCoordError::ParseIntError("x", err))
+                })?;
+                let y = *y.parse().map_err(|err: Loc<ParseIntError>| {
+                    err.map(|err| ParseNodeCoordError::ParseIntError("y", err))
+                })?;
                 Ok(NodeCoordFile {
                     kunden_nummer,
                     x,
                     y,
                 })
             }
-            _ => Err(Self::Err::InvalidFieldCount(values.len())),
+            _ => Err(Loc::new(
+                ParseNodeCoordError::InvalidFieldCount(tokens.len()),
+                s.span(),
+            )),
         }
     }
 }
+
 #[derive(Debug, Clone, Error)]
 pub enum ParseNodeCoordError {
     #[error("The node-coord was empty.")]
@@ -270,209 +275,462 @@ pub enum ParseNodeCoordError {
     ParseIntError(&'static str, ParseIntError),
 }
 
-fn parse_vrp(ser: String) -> Result<VrpFile, VrpParseError> {
-    enum ParseSection {
-        None,
-        NodeCoords,
-        Demand,
-        Depot,
-    }
-    let mut section = ParseSection::None;
-
-    let mut name = None;
-    let mut comment: Option<String> = None;
-    let mut r#type = None;
-    let mut dimension = None;
-    let mut edge_weight_type = None;
-    let mut capacity = None;
-    let mut node_coords = None;
-    let mut demand: Option<HashMap<u32, u32, FixedHasher>> = None;
-    let mut depot = None;
-    for line in ser.lines() {
-        match line.split(':').next().unwrap().trim() {
-            "NAME" => {
-                section = ParseSection::None;
-                try_assign_inline(&mut name, line, "NAME")?;
-            }
-            "COMMENT" => {
-                section = ParseSection::None;
-
-                let value = line.split(':').nth(1).unwrap().trim();
-
-                if let Some(comment) = &mut comment {
-                    comment.push('\n');
-                    comment.push_str(value);
-                } else {
-                    comment = Some(value.to_owned());
-                };
-            }
-            "TYPE" => {
-                section = ParseSection::None;
-                try_assign_inline(&mut r#type, line, "TYPE")?;
-            }
-            "DIMENSION" => {
-                section = ParseSection::None;
-                try_assign_inline(&mut dimension, line, "DIMENSION")?;
-                if node_coords.is_none() {
-                    node_coords = Some(Vec::with_capacity(dimension.unwrap()));
-                };
-                if demand.is_none() {
-                    demand = Some(HashMap::with_capacity_and_hasher(
-                        dimension.unwrap(),
-                        FixedHasher,
-                    ));
-                }
-            }
-            "EDGE_WEIGHT_TYPE" => {
-                section = ParseSection::None;
-                try_assign_inline(&mut edge_weight_type, line, "EDGE_WEIGHT_TYPE")?;
-            }
-            "CAPACITY" => {
-                section = ParseSection::None;
-                try_assign_inline(&mut capacity, line, "CAPACITY")?;
-            }
-            "NODE_COORD_SECTION" => {
-                section = ParseSection::NodeCoords;
-            }
-            "DEMAND_SECTION" => {
-                section = ParseSection::Demand;
-            }
-            "DEPOT_SECTION" => {
-                section = ParseSection::Depot;
-            }
-            "EOF" => break,
-            _ if line.is_empty() => (),
-            _ => match section {
-                ParseSection::None => return Err(VrpParseError::InvalidToken(line.to_owned())),
-                ParseSection::NodeCoords => {
-                    node_coords.get_or_insert(vec![]).push(
-                        NodeCoordFile::from_str(line)
-                            .map_err(VrpParseError::ParseNodeCoordError)?,
-                    );
-                }
-                ParseSection::Demand => {
-                    let values: Vec<_> = line.split_ascii_whitespace().collect();
-                    match *values.as_slice() {
-                        [kunden_nummer, demand_value] => {
-                            let kunden_nummer = kunden_nummer.parse().map_err(|err| {
-                                VrpParseError::ParseDemandError("Kunden-Nummer", err)
-                            })?;
-                            let demand_value = demand_value
-                                .parse()
-                                .map_err(|err| VrpParseError::ParseDemandError("Demand", err))?;
-                            let stale = demand
-                                .get_or_insert_default()
-                                .insert(kunden_nummer, demand_value);
-                            if stale.is_some() {
-                                return Err(VrpParseError::DuplicateDemand(kunden_nummer));
-                            }
-                        }
-                        _ => {
-                            return Err(VrpParseError::InvalidDemandError(values.len()));
-                        }
-                    }
-                }
-                ParseSection::Depot => {
-                    if line.trim() == "-1" {
-                        section = ParseSection::None;
-                        continue; // The list of depots is terminated by -1
-                    }
-                    if depot.is_some() {
-                        println!("Ignored duplicate depot:\n\t{line}");
-                        continue;
-                    }
-                    let value = line.trim().parse().map_err(VrpParseError::from)?;
-
-                    depot = Some(value);
-                }
-            },
+fn try_assign_inline<T: FromStr>(
+    field: &mut Option<Loc<T>>,
+    ser: Loc<&str>,
+    field_name: &'static str,
+    err_map: impl FnOnce(Loc<T::Err>) -> VrpParseError2,
+) -> Result<(), VrpParseError2> {
+    let mut value = None;
+    let mut select_next = false;
+    for t in ser.tokens() {
+        if select_next {
+            value = Some(t);
+            break;
+        }
+        if t.trim().ends_with(':') {
+            select_next = true;
         }
     }
+    let Some(value) = value else {
+        return Err(VrpParseError2::MissingInlineDefinition {
+            field_name,
+            span: ser.span(),
+        });
+    };
+    let value: Loc<T> = value.parse().map_err(err_map)?;
 
-    if let Some(dimension) = dimension
-        && let Some(node_coords) = &node_coords
-        && dimension != node_coords.len()
-    {
-        return Err(VrpParseError::DimensionMismatch(
-            dimension,
-            node_coords.len(),
-        ));
+    if let Some(field) = field {
+        Err(VrpParseError2::DuplicateDefinition {
+            field_name,
+            current: ser.span(),
+            first_definition: field.span(),
+        })
+    } else {
+        *field = Some(value);
+        Ok(())
     }
-
-    Ok(VrpFile {
-        name,
-        comment,
-        r#type: r#type.ok_or(VrpParseError::Missing("TYPE"))?,
-        dimension,
-        edge_weight_type: edge_weight_type.ok_or(VrpParseError::Missing("EDGE_WEIGHT_TYPE"))?,
-        capacity: capacity.ok_or(VrpParseError::Missing("CAPACITY"))?,
-        node_coords: node_coords.ok_or(VrpParseError::Missing("NODE_COORD_SECTION"))?,
-        demand: demand.ok_or(VrpParseError::Missing("DEMAND_SECTION"))?,
-        depot: depot.ok_or(VrpParseError::Missing("DEPOT_SECTION"))?,
-    })
 }
 
-fn try_assign_inline<T: FromStr>(
-    field: &mut Option<T>,
-    ser: &str,
-    field_name: &'static str,
-) -> Result<(), VrpParseError>
-where
-    VrpParseError: From<T::Err>,
-{
-    let value = ser.split(':').nth(1).unwrap().trim();
-    let value = T::from_str(value).map_err(VrpParseError::from)?;
+#[derive(Debug, Clone)]
+struct Vrp2 {
+    name: Option<String>,
+    comment: Option<String>,
+    #[allow(unused)]
+    r#type: VrpType,
+    #[allow(unused)]
+    dimension: Option<usize>,
+    edge_weight_type: EdgeWeightType,
+    capacity: u32,
+    node_coords: Vec<NodeCoordFile>,
+    demand: HashMap<u32, u32, FixedHasher>,
+    depot: u32,
+}
+impl Vrp2 {
+    pub fn from_serialized<'a>(
+        source: &SourceLayout,
+        lines: impl Iterator<Item = Loc<&'a str>>,
+    ) -> Result<Self, Vec<VrpParseError2>> {
+        let mut errors = vec![];
 
-    if field.is_some() {
-        return Err(VrpParseError::DuplicateDefinition(field_name));
+        enum ParseSection {
+            None,
+            NodeCoords,
+            Demand,
+            Depot,
+        }
+        let mut section = ParseSection::None;
+
+        let mut name = None;
+        let mut comment: Option<String> = None;
+        let mut r#type = None;
+        let mut dimension = None;
+        let mut edge_weight_type = None;
+        let mut capacity = None;
+        let mut node_coords = None;
+        let mut demand: Option<HashMap<u32, (Span, u32), FixedHasher>> = None;
+        let mut depot = None;
+        for line in lines {
+            match line.split(':').next().unwrap().trim() {
+                "NAME" => {
+                    section = ParseSection::None;
+                    if let Err(err) =
+                        try_assign_inline(&mut name, line, "NAME", VrpParseError2::from)
+                    {
+                        errors.push(err);
+                    };
+                }
+                "COMMENT" => {
+                    section = ParseSection::None;
+
+                    let value = line.split(':').nth(1).unwrap().trim();
+
+                    if let Some(comment) = &mut comment {
+                        comment.push('\n');
+                        comment.push_str(value);
+                    } else {
+                        comment = Some(value.to_owned());
+                    };
+                }
+                "TYPE" => {
+                    section = ParseSection::None;
+                    if let Err(err) =
+                        try_assign_inline(&mut r#type, line, "TYPE", VrpParseError2::from)
+                    {
+                        errors.push(err);
+                    };
+                }
+                "DIMENSION" => {
+                    section = ParseSection::None;
+                    if let Err(err) = try_assign_inline(
+                        &mut dimension,
+                        line,
+                        "DIMENSION",
+                        VrpParseError2::ParseDimensionError,
+                    ) {
+                        errors.push(err);
+                    };
+                    if node_coords.is_none() {
+                        node_coords = Some(Vec::with_capacity(*dimension.unwrap()));
+                    };
+                    if demand.is_none() {
+                        demand = Some(HashMap::with_capacity_and_hasher(
+                            *dimension.unwrap(),
+                            FixedHasher,
+                        ));
+                    }
+                }
+                "EDGE_WEIGHT_TYPE" => {
+                    section = ParseSection::None;
+                    if let Err(err) = try_assign_inline(
+                        &mut edge_weight_type,
+                        line,
+                        "EDGE_WEIGHT_TYPE",
+                        VrpParseError2::from,
+                    ) {
+                        errors.push(err);
+                    };
+                }
+                "CAPACITY" => {
+                    section = ParseSection::None;
+                    if let Err(err) = try_assign_inline(
+                        &mut capacity,
+                        line,
+                        "CAPACITY",
+                        VrpParseError2::ParseCapacityError,
+                    ) {
+                        errors.push(err);
+                    };
+                }
+                "NODE_COORD_SECTION" => {
+                    section = ParseSection::NodeCoords;
+                }
+                "DEMAND_SECTION" => {
+                    section = ParseSection::Demand;
+                }
+                "DEPOT_SECTION" => {
+                    section = ParseSection::Depot;
+                }
+                "EOF" => break,
+                _ if line.is_empty() => (),
+                _ => match section {
+                    ParseSection::None => errors.push(VrpParseError2::InvalidToken(line.span())),
+                    ParseSection::NodeCoords => {
+                        match NodeCoordFile::from_loc_str(line)
+                            .map_err(VrpParseError2::ParseNodeCoordError)
+                        {
+                            Ok(coord) => node_coords.get_or_insert(vec![]).push(coord),
+                            Err(err) => errors.push(err),
+                        }
+                    }
+                    ParseSection::Demand => {
+                        let values: Vec<_> = line.tokens().collect();
+                        match *values.as_slice() {
+                            [kunden_nummer, demand_value] => {
+                                let kunden_nummer = match kunden_nummer.parse().map_err(
+                                    |err: Loc<ParseIntError>| {
+                                        VrpParseError2::ParseDemandError("Kunden-Nummer", err)
+                                    },
+                                ) {
+                                    Ok(n) => n,
+                                    Err(err) => {
+                                        errors.push(err);
+                                        continue;
+                                    }
+                                };
+                                let demand_value =
+                                    match demand_value.parse().map_err(|err: Loc<ParseIntError>| {
+                                        VrpParseError2::ParseDemandError("Demand", err)
+                                    }) {
+                                        Ok(n) => n,
+                                        Err(err) => {
+                                            errors.push(err);
+                                            continue;
+                                        }
+                                    };
+                                let stale = demand
+                                    .get_or_insert_default()
+                                    .insert(*kunden_nummer, (kunden_nummer.span(), *demand_value));
+                                if let Some((stale_span, _stale_demand)) = stale {
+                                    errors.push(VrpParseError2::DuplicateDemand {
+                                        current: kunden_nummer,
+                                        first_definition: Loc::new(*kunden_nummer, stale_span),
+                                    });
+                                }
+                            }
+                            _ => {
+                                errors.push(VrpParseError2::InvalidDemandError {
+                                    value_count: values.len(),
+                                    definition: line.span(),
+                                });
+                            }
+                        }
+                    }
+                    ParseSection::Depot => {
+                        if line.trim() == "-1" {
+                            section = ParseSection::None;
+                            continue; // The list of depots is terminated by -1
+                        }
+                        if depot.is_some() {
+                            let _ = write_diagnostic_at(
+                                std::io::stderr(),
+                                source,
+                                Severity::Warning,
+                                "Ignored duplicate depot",
+                                line.span(),
+                            );
+                            continue;
+                        }
+                        let value: Vec<_> = line.tokens().collect();
+                        if value.len() != 1 {
+                            errors.push(VrpParseError2::InvalidDepotError {
+                                value_count: value.len(),
+                                definition: line.span(),
+                            })
+                        }
+                        let value = match value[0].parse() {
+                            Ok(d) => d,
+                            Err(err) => {
+                                errors.push(VrpParseError2::ParseDepotError(err));
+                                continue;
+                            }
+                        };
+
+                        depot = Some(*value);
+                    }
+                },
+            }
+        }
+
+        if let Some(dimension) = dimension
+            && let Some(node_coords) = &node_coords
+            && *dimension != node_coords.len()
+        {
+            errors.push(VrpParseError2::DimensionMismatch {
+                defined: dimension,
+                found: node_coords.len(),
+            });
+        }
+
+        if r#type.is_none() {
+            errors.push(VrpParseError2::Missing("TYPE"));
+        }
+        if edge_weight_type.is_none() {
+            errors.push(VrpParseError2::Missing("EDGE_WEIGHT_TYPE"));
+        }
+        if capacity.is_none() {
+            errors.push(VrpParseError2::Missing("CAPACITY"));
+        }
+        if node_coords.is_none() {
+            errors.push(VrpParseError2::Missing("NODE_COORD_SECTION"));
+        }
+        if demand.is_none() {
+            errors.push(VrpParseError2::Missing("DEMAND_SECTION"));
+        }
+        if depot.is_none() {
+            errors.push(VrpParseError2::Missing("DEPOT_SECTION"));
+        }
+
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+
+        Ok(Vrp2 {
+            name: name.map(|n: Loc<String>| (*n).clone()),
+            comment,
+            r#type: *r#type.unwrap(),
+            dimension: dimension.map(|d| *d),
+            edge_weight_type: *edge_weight_type.unwrap(),
+            capacity: *capacity.unwrap(),
+            node_coords: node_coords.unwrap(),
+            demand: demand
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (*k, v.1))
+                .collect::<HashMap<_, _, _>>(),
+            depot: depot.unwrap(),
+        })
     }
-    *field = Some(value);
-    Ok(())
 }
 
-#[derive(Debug, Clone, Error)]
-pub enum VrpParseError {
-    #[error("The VRP-Problem defined multiple values for '{0}' when only one value is allowed.")]
-    DuplicateDefinition(&'static str),
-    #[error("The VRP-Problem did not define a value for the required value '{0}'.")]
+#[derive(Debug, Clone)]
+pub enum VrpParseError2 {
+    DuplicateDefinition {
+        field_name: &'static str,
+        first_definition: Span,
+        current: Span,
+    },
     Missing(&'static str),
-    #[error("The VRP-Problem conatains an invalid token: {0}.")]
-    InvalidToken(String),
-    #[error("The VRP-Problem defined a dimension of {0} but contained {1} nodes.")]
-    DimensionMismatch(usize, usize),
-    #[error("The VRP-Problem defined the demand for the node {0} multiple times.")]
-    DuplicateDemand(u32),
+    InvalidToken(Span),
+    DimensionMismatch {
+        defined: Loc<usize>,
+        found: usize,
+    },
+    DuplicateDemand {
+        first_definition: Loc<u32>,
+        current: Loc<u32>,
+    },
 
-    #[error("The VRP-Problem defined an integer that could not be parsed: {0}")]
-    InvalidDepot(ParseIntError),
-    #[error("The VRP-Problem defined an edge-weight-type that could not be parsed: {0}")]
-    ParseEdgeWeightTypeError(ParseEdgeWeightTypeError),
-    #[error("The VRP-Problem defined a problem-type that could not be parsed: {0}")]
-    ParseVrpTypeError(ParseVrpTypeError),
-    #[error("The VRP-Problem defined a node-coordinate that could not be parsed: {0}")]
-    ParseNodeCoordError(ParseNodeCoordError),
-    #[error("The VRP-Problem defined a demand with a {0} that could not be parsed: {1}")]
-    ParseDemandError(&'static str, ParseIntError),
-    #[error("The VRP-Problem defined a demand with {0} values but 2 were expected.")]
-    InvalidDemandError(usize),
+    ParseDepotError(Loc<ParseIntError>),
+    InvalidDepotError {
+        value_count: usize,
+        definition: Span,
+    },
+
+    ParseDimensionError(Loc<ParseIntError>),
+    ParseCapacityError(Loc<ParseIntError>),
+
+    ParseEdgeWeightTypeError(Loc<ParseEdgeWeightTypeError>),
+    ParseVrpTypeError(Loc<ParseVrpTypeError>),
+    ParseNodeCoordError(Loc<ParseNodeCoordError>),
+    ParseDemandError(&'static str, Loc<ParseIntError>),
+    InvalidDemandError {
+        value_count: usize,
+        definition: Span,
+    },
+    MissingInlineDefinition {
+        field_name: &'static str,
+        span: Span,
+    },
 }
-impl From<Infallible> for VrpParseError {
-    fn from(_value: Infallible) -> Self {
+impl VrpParseError2 {
+    fn print_diagnostic(&self, source: &SourceLayout) {
+        let _ = write_diagnostic_at_spans(
+            std::io::stderr(),
+            source,
+            Severity::Error,
+            &self.message(),
+            &self.spans(),
+        );
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Self::Missing(field_name) => {
+                format!("The field '{field_name}' is required but missing.")
+            }
+            Self::DimensionMismatch { defined, found } => {
+                format!(
+                    "The instance defined a dimension of {} but contains {found} nodes.",
+                    **defined
+                )
+            }
+            Self::InvalidDepotError { value_count, .. } => format!(
+                "The depot contains a line with {value_count} elements when only one was expected."
+            ),
+            Self::DuplicateDemand { current, .. } => format!(
+                "The demand for node {} has been defined more than once.",
+                **current
+            ),
+            VrpParseError2::InvalidToken(..) => "Encountered an unexpected token.".to_string(),
+            VrpParseError2::ParseDepotError(loc) => {
+                format!("A depot could not be parsed: {}", **loc)
+            }
+            VrpParseError2::ParseDimensionError(loc) => {
+                format!("The dimension could not be parsed: {}", **loc)
+            }
+            VrpParseError2::ParseCapacityError(loc) => {
+                format!("The capacity could not be parsed: {}", **loc)
+            }
+            VrpParseError2::ParseEdgeWeightTypeError(loc) => {
+                format!("The edge-weight-type could not be parsed: {}", **loc)
+            }
+            VrpParseError2::ParseVrpTypeError(loc) => format!(
+                "The type of the VRP instance could not be parsed: {}",
+                **loc
+            ),
+            VrpParseError2::ParseNodeCoordError(loc) => {
+                format!("A node coordinat could not be parsed: {}", **loc)
+            }
+            VrpParseError2::ParseDemandError(field_name, loc) => {
+                format!(
+                    "The {field_name} value of a demand could not be parsed: {}",
+                    **loc
+                )
+            }
+            VrpParseError2::InvalidDemandError { value_count, .. } => format!(
+                "The demand section contains a line with {value_count} elements when only 2 were expected."
+            ),
+            VrpParseError2::MissingInlineDefinition { field_name, .. } => format!(
+                "A definition for the field '{field_name}' was started but no value was provided."
+            ),
+            VrpParseError2::DuplicateDefinition { field_name, .. } => {
+                format!("The field '{field_name}' is defined multiple times")
+            }
+        }
+    }
+    fn spans(&self) -> Vec<Span> {
+        match self {
+            Self::Missing(..) => vec![],
+            Self::DimensionMismatch { defined, .. } => vec![defined.span()],
+            Self::InvalidDepotError { definition, .. } => vec![*definition],
+            Self::DuplicateDemand {
+                current,
+                first_definition,
+            } => vec![current.span(), first_definition.span()],
+            VrpParseError2::InvalidToken(span) => vec![*span],
+            VrpParseError2::ParseDepotError(loc) => vec![loc.span()],
+            VrpParseError2::ParseDimensionError(loc) => vec![loc.span()],
+            VrpParseError2::ParseCapacityError(loc) => vec![loc.span()],
+            VrpParseError2::ParseEdgeWeightTypeError(loc) => vec![loc.span()],
+            VrpParseError2::ParseVrpTypeError(loc) => vec![loc.span()],
+            VrpParseError2::ParseNodeCoordError(loc) => vec![loc.span()],
+            VrpParseError2::ParseDemandError(_, loc) => vec![loc.span()],
+            VrpParseError2::InvalidDemandError { definition, .. } => vec![*definition],
+            VrpParseError2::MissingInlineDefinition { span, .. } => vec![*span],
+            VrpParseError2::DuplicateDefinition {
+                current,
+                first_definition,
+                ..
+            } => vec![*current, *first_definition],
+        }
+    }
+}
+impl From<Loc<Infallible>> for VrpParseError2 {
+    fn from(_value: Loc<Infallible>) -> Self {
         unreachable!()
     }
 }
-impl From<ParseIntError> for VrpParseError {
-    fn from(value: ParseIntError) -> Self {
-        Self::InvalidDepot(value)
-    }
-}
-impl From<ParseEdgeWeightTypeError> for VrpParseError {
-    fn from(value: ParseEdgeWeightTypeError) -> Self {
+impl From<Loc<ParseEdgeWeightTypeError>> for VrpParseError2 {
+    fn from(value: Loc<ParseEdgeWeightTypeError>) -> Self {
         Self::ParseEdgeWeightTypeError(value)
     }
 }
-impl From<ParseVrpTypeError> for VrpParseError {
-    fn from(value: ParseVrpTypeError) -> Self {
+impl From<Loc<ParseVrpTypeError>> for VrpParseError2 {
+    fn from(value: Loc<ParseVrpTypeError>) -> Self {
         Self::ParseVrpTypeError(value)
+    }
+}
+
+#[derive(Debug)]
+pub struct VrpErrorCollection {
+    source: SourceLayout,
+    errors: Vec<VrpParseError2>,
+}
+impl VrpErrorCollection {
+    pub fn print_diagnostics(&self) {
+        for err in &self.errors {
+            err.print_diagnostic(&self.source);
+        }
     }
 }

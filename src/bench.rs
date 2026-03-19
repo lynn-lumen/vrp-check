@@ -33,10 +33,11 @@ pub fn bench(
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or("<unknown-instance>".to_owned());
-        let vrp = match Vrp::from_serialized(std::fs::read_to_string(p.path())?, vrp_name) {
+        let vrp = match Vrp::from_serialized(std::fs::read_to_string(p.path())?, vrp_name, p.path())
+        {
             Ok(vrp) => vrp,
             Err(err) => {
-                eprintln!("{err}");
+                err.print_diagnostics();
                 continue;
             }
         };

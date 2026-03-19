@@ -41,10 +41,10 @@ fn spawn_points(
     theme: Res<Theme>,
     assets: ResMut<AssetServer>,
 ) {
-    let mut min = UVec2::MAX;
-    let mut max = UVec2::MIN;
+    let mut min = IVec2::MAX;
+    let mut max = IVec2::MIN;
     for n in vrp.node_coords.values() {
-        let n = UVec2::new(n.x, n.y);
+        let n = IVec2::new(n.x, n.y);
         min = min.min(n);
         max = max.max(n);
     }
