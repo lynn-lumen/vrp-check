@@ -17,6 +17,8 @@ egui_plot = "0.34.0"
 egui_extras = { version = "0.33.3", features = ["image"] }
 bevy_pancam = { version = "0.20.0", features = ["bevy_egui_0_39"] }
 dark-light = "2.0.0"
+bytemuck = { version = "1.25", features = ["derive"] }
+rstar = "0.12.2"
 
 # CLI
 clap = { version = "4.5.58", features = ["derive"] }

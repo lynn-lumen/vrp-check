@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use bevy_egui::prelude::*;
 
-use crate::{app::points::PointState, solution::SolutionState};
+use crate::solution::SolutionState;
 
 pub struct ThemePlugin;
 impl Plugin for ThemePlugin {
@@ -54,21 +54,6 @@ impl Theme {
         match self {
             Self::Light => &Self::LIGHT_COLORS,
             Self::Dark => &Self::DARK_COLORS,
-        }
-    }
-
-    pub fn color_for(&self, state: &PointState, selected: bool) -> Color {
-        let colors = if state.depot {
-            self.colors().depot
-        } else {
-            self.colors().node
-        };
-        if selected {
-            colors.selected
-        } else if state.hovered {
-            colors.hovered
-        } else {
-            colors.normal
         }
     }
 

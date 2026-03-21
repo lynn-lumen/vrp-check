@@ -13,7 +13,6 @@ use crate::{
 use bevy::{
     camera::visibility::RenderLayers,
     math::bounding::{Aabb2d, BoundingVolume},
-    platform::collections::HashMap,
     prelude::*,
 };
 use bevy_egui::{EguiGlobalSettings, PrimaryEguiContext};
@@ -40,19 +39,10 @@ pub fn run_app(vrp: Vrp, solutions: SolutionCollection, process: ChildProcessWat
         .add_systems(PreUpdate, update_child_process)
         .add_systems(
             Update,
-            draw_gizmos.run_if(
-                resource_changed::<SolutionCollection>
-                    .or(resource_changed::<VisibleSolution>)
-                    .or(resource_changed::<Theme>),
-            ),
+            draw_gizmos.run_if(selected_solution_changed.or(resource_changed::<Theme>)),
         )
         .add_systems(PostUpdate, copy_cam)
         .run();
-}
-
-#[derive(Debug, Clone, Resource)]
-struct EntityMap {
-    id_to_entity: HashMap<u32, Entity>,
 }
 
 #[derive(Debug, Clone, Resource)]
@@ -86,13 +76,16 @@ fn setup(mut commands: Commands, mut egui_settings: ResMut<EguiGlobalSettings>, 
         min: min.as_vec2(),
         max: max.as_vec2(),
     };
-    let radius = bounds.bounding_circle().radius();
+    println!("Bounds: {bounds:?} - size: {}", bounds.half_size() * 2.0);
+    let radius = bounds.bounding_circle().radius().max(100.0);
+
+    let viewport_height = 100.0;
+    let scale = radius * 4.0 / viewport_height;
 
     commands.spawn((
         Projection::Orthographic(OrthographicProjection {
-            scaling_mode: bevy::camera::ScalingMode::FixedVertical {
-                viewport_height: radius,
-            },
+            scaling_mode: bevy::camera::ScalingMode::FixedVertical { viewport_height },
+            scale,
             ..OrthographicProjection::default_2d()
         }),
         Camera2d,
@@ -103,8 +96,8 @@ fn setup(mut commands: Commands, mut egui_settings: ResMut<EguiGlobalSettings>, 
         },
         RenderLayers::layer(0),
         PanCam {
-            min_scale: 0.05,
-            max_scale: 10.0,
+            min_scale: 0.1,
+            max_scale: scale,
             ..Default::default()
         },
         MainCam,
@@ -219,4 +212,14 @@ fn draw_gizmos(
             RenderLayers::layer(1),
         ));
     }
+}
+
+fn selected_solution_changed(
+    visible: Res<VisibleSolution>,
+    solutions: Res<SolutionCollection>,
+    mut solution_count: Local<usize>,
+) -> bool {
+    let changed = visible.is_changed() || solutions.iter().len() != *solution_count;
+    *solution_count = solutions.iter().len();
+    changed
 }
