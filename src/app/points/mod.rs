@@ -6,7 +6,7 @@ use crate::{
     },
     vrp::Vrp,
 };
-use bevy::prelude::*;
+use bevy::{prelude::*, window::PrimaryWindow};
 use bevy_egui::{EguiPlugin, input::EguiWantsInput};
 use rstar::{RTree, primitives::GeomWithData};
 
@@ -16,16 +16,24 @@ impl Plugin for PointsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((EguiPlugin::default(), PointRenderPlugin))
             .init_resource::<PointStateManagement>()
+            .init_resource::<PointerData>()
             .add_systems(Update, spawn_points.run_if(resource_changed::<Vrp>))
             .add_systems(Update, highlight_selection)
             .add_systems(
                 Update,
-                update_point_colors
-                    .run_if(resource_changed::<Theme>.or(resource_changed::<PointStateManagement>)),
+                (
+                    update_hovered.run_if(resource_exists::<PointIndex>),
+                    update_point_colors.run_if(resource_changed::<Theme>),
+                ),
             )
-            .add_systems(Last, update_point_size)
-            .add_observer(observe_click)
-            .add_observer(observe_pointer_move);
+            .add_systems(
+                Last,
+                (
+                    update_points_uniform.after(update_pointer_data),
+                    update_pointer_data,
+                ),
+            )
+            .add_observer(observe_click);
     }
 }
 
@@ -35,8 +43,30 @@ struct PointStateManagement {
     selected: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, Resource)]
+struct PointerData {
+    world_pos: Vec2,
+    cam_zoom: f32,
+}
+impl Default for PointerData {
+    fn default() -> Self {
+        Self {
+            world_pos: Vec2::ZERO,
+            cam_zoom: 1.0,
+        }
+    }
+}
+impl PointerData {
+    fn node_size(&self) -> f32 {
+        1.0 + 3.5 * self.cam_zoom.sqrt()
+    }
+    fn highlight_size(&self) -> f32 {
+        (1.0 + 2.0 * self.cam_zoom).max(self.node_size())
+    }
+}
+
 #[derive(Debug, Clone, Deref, Resource)]
-struct PointIndex(RTree<GeomWithData<[i32; 2], u32>>);
+struct PointIndex(RTree<GeomWithData<[f32; 2], u32>>);
 
 fn spawn_points(
     mut commands: Commands,
@@ -46,7 +76,7 @@ fn spawn_points(
 ) {
     *points = PointInstances::new(vrp.node_coords.values().map(|n| {
         let mut point = PointInstance::new(
-            Vec2::new(n.x as f32, n.y as f32),
+            vrp.display_coord(n.kunden_nummer),
             theme.colors().node.normal,
         );
         if n.kunden_nummer == vrp.depot {
@@ -58,7 +88,10 @@ fn spawn_points(
 
     let mut index = rstar::RTree::new();
     for n in vrp.node_coords.values() {
-        index.insert(GeomWithData::new([n.x, n.y], n.kunden_nummer));
+        index.insert(GeomWithData::new(
+            vrp.display_coord(n.kunden_nummer).to_array(),
+            n.kunden_nummer,
+        ));
     }
     commands.insert_resource(PointIndex(index));
 }
@@ -68,7 +101,6 @@ fn update_point_colors(
     selection: Res<PointStateManagement>,
     theme: Res<Theme>,
 ) {
-    println!("{:?}", selection);
     fn choose_color(
         palette: &PointColor,
         id: u32,
@@ -86,7 +118,7 @@ fn update_point_colors(
 
     *points = PointInstances::new(vrp.node_coords.values().map(|n| {
         let mut point = PointInstance::new(
-            Vec2::new(n.x as f32, n.y as f32),
+            vrp.display_coord(n.kunden_nummer),
             choose_color(
                 &theme.colors().node,
                 n.kunden_nummer,
@@ -108,51 +140,47 @@ fn update_point_colors(
     }));
 }
 
-fn update_point_size(
-    proj: Single<&Projection, With<MainCam>>,
-    mut points_uniform: ResMut<PointsUniform>,
-) {
-    let Projection::Orthographic(proj) = &*proj else {
-        return;
-    };
-    points_uniform.size = 1.0 + 3.5 * proj.scale.sqrt();
+fn update_points_uniform(pointer: Res<PointerData>, mut points_uniform: ResMut<PointsUniform>) {
+    points_uniform.size = pointer.node_size();
 }
 
-fn observe_pointer_move(
-    event: On<Pointer<Move>>,
+fn update_pointer_data(
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&Camera, &Projection, &GlobalTransform), With<MainCam>>,
+    mut pointer: ResMut<PointerData>,
+) {
+    let (camera, proj, transform) = *camera;
+
+    let Projection::Orthographic(proj) = proj else {
+        return;
+    };
+    pointer.cam_zoom = proj.scale;
+
+    if let Some(query_point) = window
+        .cursor_position()
+        .and_then(|p| camera.viewport_to_world_2d(transform, p).ok())
+    {
+        pointer.world_pos = query_point;
+    };
+}
+
+fn update_hovered(
+    pointer: Res<PointerData>,
     egui_wants_input: Res<EguiWantsInput>,
-    camera: Single<(&Camera, &GlobalTransform), With<MainCam>>,
     index: Res<PointIndex>,
-    points_uniform: Res<PointsUniform>,
     mut point_states: ResMut<PointStateManagement>,
 ) {
     if egui_wants_input.wants_any_pointer_input() {
         return;
     }
 
-    let Ok(query_point) = camera
-        .0
-        .viewport_to_world_2d(camera.1, event.pointer_location.position)
-        .map(|p| p.as_ivec2().to_array())
-    else {
-        return;
-    };
-    let Some(closest) = index.nearest_neighbor(&query_point) else {
-        return;
-    };
-    if points_uniform.size
-        < (query_point[0] as f32 - closest.geom()[0] as f32)
-            .hypot(query_point[1] as f32 - closest.geom()[1] as f32)
+    if let Some(p) = index.nearest_neighbor(&pointer.world_pos.to_array())
+        && pointer.cam_zoom < 10.0
+        && Vec2::from_array(*p.geom()).distance(pointer.world_pos) <= pointer.node_size() * 2.0
     {
-        point_states.set_if_neq(PointStateManagement {
-            hovered: None,
-            selected: point_states.selected,
-        });
+        point_states.hovered = Some(p.data);
     } else {
-        point_states.set_if_neq(PointStateManagement {
-            hovered: Some(closest.data),
-            selected: point_states.selected,
-        });
+        point_states.hovered = None;
     }
 }
 
@@ -177,17 +205,22 @@ fn observe_click(
 fn highlight_selection(
     mut gizmos: Gizmos,
     selection: Res<PointStateManagement>,
-    points_uniform: Res<PointsUniform>,
+    pointer: Res<PointerData>,
+    theme: Res<Theme>,
     vrp: Res<Vrp>,
 ) {
+    let r = pointer.highlight_size();
+
     if let Some(hovered) = selection.hovered {
-        gizmos.circle_2d(
-            vrp.node_coord(hovered),
-            points_uniform.size,
-            Srgba::gray(0.5),
-        );
+        let color = theme.colors().node.selected;
+        let p = vrp.display_coord(hovered);
+        gizmos.circle_2d(p, r, color);
+        gizmos.cross_2d(Isometry2d::new(p, Rot2::FRAC_PI_4), r * 1.5, color);
     }
     if let Some(selected) = selection.selected {
-        gizmos.circle_2d(vrp.node_coord(selected), points_uniform.size, Srgba::RED);
+        let color = theme.colors().depot.selected;
+        let p = vrp.display_coord(selected);
+        gizmos.circle_2d(p, r, color);
+        gizmos.cross_2d(Isometry2d::new(p, Rot2::FRAC_PI_4), r * 1.5, color);
     }
 }

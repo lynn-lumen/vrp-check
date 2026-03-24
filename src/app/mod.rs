@@ -10,11 +10,7 @@ use crate::{
     solution::{SolutionCollection, SolutionContent, SolutionState},
     vrp::Vrp,
 };
-use bevy::{
-    camera::visibility::RenderLayers,
-    math::bounding::{Aabb2d, BoundingVolume},
-    prelude::*,
-};
+use bevy::{camera::visibility::RenderLayers, prelude::*};
 use bevy_egui::{EguiGlobalSettings, PrimaryEguiContext};
 use bevy_pancam::{PanCam, PanCamPlugin};
 
@@ -65,22 +61,8 @@ struct MainCam;
 fn setup(mut commands: Commands, mut egui_settings: ResMut<EguiGlobalSettings>, vrp: Res<Vrp>) {
     egui_settings.auto_create_primary_context = false;
 
-    let mut min = IVec2::MAX;
-    let mut max = IVec2::MIN;
-    for n in vrp.node_coords.values() {
-        let n = IVec2::new(n.x, n.y);
-        min = min.min(n);
-        max = max.max(n);
-    }
-    let bounds = Aabb2d {
-        min: min.as_vec2(),
-        max: max.as_vec2(),
-    };
-    println!("Bounds: {bounds:?} - size: {}", bounds.half_size() * 2.0);
-    let radius = bounds.bounding_circle().radius().max(100.0);
-
     let viewport_height = 100.0;
-    let scale = radius * 4.0 / viewport_height;
+    let scale = vrp.bounding_radius as f32 * 2.0 / viewport_height;
 
     commands.spawn((
         Projection::Orthographic(OrthographicProjection {
@@ -97,18 +79,16 @@ fn setup(mut commands: Commands, mut egui_settings: ResMut<EguiGlobalSettings>, 
         RenderLayers::layer(0),
         PanCam {
             min_scale: 0.1,
-            max_scale: scale,
+            max_scale: 2.0 * scale,
             ..Default::default()
         },
         MainCam,
         PrimaryEguiContext,
-        Transform::from_translation(bounds.center().extend(0.0)),
     ));
     commands.spawn((
         Projection::Orthographic(OrthographicProjection {
-            scaling_mode: bevy::camera::ScalingMode::FixedVertical {
-                viewport_height: radius,
-            },
+            scaling_mode: bevy::camera::ScalingMode::FixedVertical { viewport_height },
+            scale,
             ..OrthographicProjection::default_2d()
         }),
         Camera2d,
@@ -180,8 +160,8 @@ fn draw_gizmos(
                 (&mut line_gizmo, theme.colors().line, LINE_Z)
             };
             gizmo.line(
-                vrp.node_coord(**a).extend(z),
-                vrp.node_coord(**b).extend(z),
+                vrp.display_coord(**a).extend(z),
+                vrp.display_coord(**b).extend(z),
                 color,
             );
         }

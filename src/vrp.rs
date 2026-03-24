@@ -10,18 +10,41 @@ use std::{
 };
 use thiserror::Error;
 
-use bevy::{ecs::resource::Resource, math::Vec2, platform::hash::FixedHasher, reflect::Reflect};
+use bevy::{
+    ecs::resource::Resource,
+    math::{IVec2, Vec2},
+    platform::hash::FixedHasher,
+    reflect::Reflect,
+};
 
 use crate::{
     diagnostics::{Severity, write_diagnostic_at, write_diagnostic_at_spans},
     parsing::{Line, Loc, SourceLayout, Span},
 };
 
+#[derive(Debug)]
+struct IAabb {
+    pub min: IVec2,
+    pub max: IVec2,
+}
+impl IAabb {
+    pub fn from_point(p: IVec2) -> Self {
+        Self { min: p, max: p }
+    }
+    pub fn grow_to_contain(&mut self, p: IVec2) {
+        self.min = self.min.min(p);
+        self.max = self.max.max(p);
+    }
+}
+
 #[derive(Debug, Clone, Resource, Hash)]
 pub struct Vrp {
     pub vrp_name: String,
     pub instance: VrpInstance,
     pub meta: VrpMetadata,
+
+    aabb_center: IVec2,
+    pub bounding_radius: i32,
 }
 impl Vrp {
     pub fn from_serialized(
@@ -40,6 +63,12 @@ impl Vrp {
             HashMap::with_capacity_and_hasher(file.node_coords.len(), FixedHasher);
         let mut kunden_nummer_coords =
             HashMap::with_capacity_and_hasher(file.node_coords.len(), FixedHasher);
+        let mut aabb = IAabb::from_point(
+            file.node_coords
+                .first()
+                .map(|n| IVec2::new(n.x, n.y))
+                .unwrap(),
+        );
         for n in file.node_coords {
             let demand = file
                 .demand
@@ -56,7 +85,11 @@ impl Vrp {
                 },
             );
             kunden_nummer_coords.insert(n.kunden_nummer, Vec2::new(n.x as f32, n.y as f32));
+            aabb.grow_to_contain(IVec2::new(n.x, n.y));
         }
+        let aabb_center = (aabb.max + aabb.min) / 2;
+        let bounding_radius = (aabb.max - aabb_center).as_dvec2().length().ceil() as i32;
+
         Ok(Self {
             vrp_name,
             meta: VrpMetadata {
@@ -71,6 +104,8 @@ impl Vrp {
 
                 kunden_nummer_coords,
             },
+            aabb_center,
+            bounding_radius,
         })
     }
 
@@ -79,6 +114,11 @@ impl Vrp {
             .get(&kunden_nummer)
             .copied()
             .unwrap_or(Vec2::NAN)
+    }
+
+    pub fn display_coord(&self, kunden_nummer: u32) -> Vec2 {
+        let p = self.node_coord(kunden_nummer);
+        p - self.aabb_center.as_vec2()
     }
 
     pub fn hashed_id(&self) -> u64 {

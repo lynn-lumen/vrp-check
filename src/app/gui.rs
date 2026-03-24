@@ -3,8 +3,8 @@ use std::ops::Deref;
 use bevy::prelude::*;
 use bevy_egui::{
     egui::{
-        Align, CollapsingHeader, Color32, Image, Label, Layout, RichText, ScrollArea, Ui,
-        collapsing_header::CollapsingState,
+        Align, CollapsingHeader, Color32, Image, ImageSource, Label, Layout, RichText, ScrollArea,
+        Ui, collapsing_header::CollapsingState,
     },
     prelude::*,
 };
@@ -21,6 +21,10 @@ use crate::{
     },
     vrp::Vrp,
 };
+
+const OK_IMG: ImageSource = egui::include_image!("../../assets/ok.png");
+const WARNING_IMG: ImageSource = egui::include_image!("../../assets/warning.png");
+const ERROR_IMG: ImageSource = egui::include_image!("../../assets/error.png");
 
 pub struct GuiPlugin;
 impl Plugin for GuiPlugin {
@@ -71,14 +75,14 @@ fn draw_egui(
                     }
                     ChildProcessStatus::Completed(s) if s.success() => {
                         ui.add(
-                            Image::new(egui::include_image!("../../assets/ok.png"))
+                            Image::new(OK_IMG)
                                 .tint(color_to_egui(theme.state_color(&SolutionState::Valid)))
                                 .max_size(egui::Vec2::new(20.0, 20.0)),
                         );
                     }
                     ChildProcessStatus::Completed(s) if !s.success() => {
                         ui.add(
-                            Image::new(egui::include_image!("../../assets/error.png"))
+                            Image::new(ERROR_IMG)
                                 .tint(color_to_egui(theme.state_color(&SolutionState::Invalid)))
                                 .max_size(egui::Vec2::new(20.0, 20.0)),
                         );
@@ -170,13 +174,13 @@ fn color_to_egui(color: Color) -> Color32 {
 }
 
 fn show_error_box<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R, theme: &Theme) {
-    let img = Image::new(egui::include_image!("../../assets/error.png"))
+    let img = Image::new(ERROR_IMG)
         .tint(color_to_egui(theme.state_color(&SolutionState::Invalid)))
         .max_size(egui::Vec2::new(20.0, 20.0));
     show_msg_box(ui, img, content);
 }
 fn show_warning_box<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R, theme: &Theme) {
-    let img = Image::new(egui::include_image!("../../assets/warning.png"))
+    let img = Image::new(WARNING_IMG)
         .tint(color_to_egui(theme.state_color(&SolutionState::Warned)))
         .max_size(egui::Vec2::new(20.0, 20.0));
     show_msg_box(ui, img, content);
@@ -224,14 +228,10 @@ pub fn show_solution(
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let image = match solution.state() {
-                            SolutionState::Valid => {
-                                egui::Image::new(egui::include_image!("../../assets/ok.png"))
-                            }
-                            SolutionState::Warned => {
-                                egui::Image::new(egui::include_image!("../../assets/warning.png"))
-                            }
+                            SolutionState::Valid => egui::Image::new(OK_IMG),
+                            SolutionState::Warned => egui::Image::new(WARNING_IMG),
                             SolutionState::Invalid | SolutionState::Unparsable => {
-                                egui::Image::new(egui::include_image!("../../assets/error.png"))
+                                egui::Image::new(ERROR_IMG)
                             }
                         }
                         .tint(color_to_egui(theme.state_color(&solution.state())))
