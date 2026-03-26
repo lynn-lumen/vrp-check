@@ -152,12 +152,23 @@ fn draw_gizmos(
             None
         }
     };
-    for r in routes.into_iter().flatten() {
+
+    let route_count = routes.map(|r| r.len()).unwrap_or_default();
+    for (i, r) in routes.into_iter().flatten().enumerate() {
+        let base_color = Hsva::hsv(360.0 * i as f32 / route_count as f32, 1.0, 1.0);
         for [a, b] in r.indices.array_windows() {
             let (gizmo, color, z) = if **a == vrp.depot || **b == vrp.depot {
-                (&mut depot_gizmo, theme.colors().depot_line, DEPOT_Z)
+                (
+                    &mut depot_gizmo,
+                    base_color.with_alpha(theme.colors().depot_line_alpha),
+                    DEPOT_Z,
+                )
             } else {
-                (&mut line_gizmo, theme.colors().line, LINE_Z)
+                (
+                    &mut line_gizmo,
+                    base_color.with_alpha(theme.colors().line_alpha),
+                    LINE_Z,
+                )
             };
             gizmo.line(
                 vrp.display_coord(**a).extend(z),

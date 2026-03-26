@@ -31,8 +31,8 @@ impl Theme {
         node: PointColor::from_color_with_alphas(Srgba::BLACK, 0.4, 0.7, 1.0),
         background: Color::WHITE,
 
-        depot_line: Color::Srgba(Srgba::new(0.0, 0.0, 0.0, 0.2)),
-        line: Color::BLACK,
+        depot_line_alpha: 0.4,
+        line_alpha: 1.0,
 
         valid: Color::Srgba(Srgba::rgb(0.0, 0.8, 0.415)),
         warning: Color::Srgba(Srgba::rgb(1.0, 0.726, 0.0)),
@@ -43,8 +43,8 @@ impl Theme {
         node: PointColor::from_color_with_alphas(Srgba::WHITE, 0.2, 0.7, 1.0),
         background: Color::BLACK,
 
-        depot_line: Color::Srgba(Srgba::rgb(0.1, 0.1, 0.1)),
-        line: Color::WHITE,
+        depot_line_alpha: 0.15,
+        line_alpha: 1.0,
 
         valid: Color::Srgba(Srgba::rgb(0.0, 0.8, 0.415)),
         warning: Color::Srgba(Srgba::rgb(1.0, 0.726, 0.0)),
@@ -96,8 +96,8 @@ pub struct ThemeColors {
     pub node: PointColor,
     pub background: Color,
 
-    pub depot_line: Color,
-    pub line: Color,
+    pub depot_line_alpha: f32,
+    pub line_alpha: f32,
 
     pub valid: Color,
     pub warning: Color,

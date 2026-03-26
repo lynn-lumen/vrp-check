@@ -176,7 +176,7 @@ fn update_hovered(
 
     if let Some(p) = index.nearest_neighbor(&pointer.world_pos.to_array())
         && pointer.cam_zoom < 10.0
-        && Vec2::from_array(*p.geom()).distance(pointer.world_pos) <= pointer.node_size() * 2.0
+        && Vec2::from_array(*p.geom()).distance(pointer.world_pos) <= pointer.node_size()
     {
         point_states.hovered = Some(p.data);
     } else {
