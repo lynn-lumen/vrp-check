@@ -11,6 +11,7 @@ use bevy_egui::{
 use egui_plot::{Bar, BarChart, HLine, Plot, PlotPoint};
 
 use crate::{
+    SETTINGS,
     app::{Selection, VisibleSolution, theme::Theme},
     check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
@@ -48,12 +49,9 @@ fn draw_egui(
         .min_width(300.0)
         .show(ctx, |ui| {
             ScrollArea::vertical().show(ui, |ui| {
-                ui.heading(RichText::new(&vrp.meta.name).strong());
-                ui.label(&vrp.meta.comment);
-                ui.label(format!("Edge-weight-type: {}", vrp.edge_weight_type));
-                ui.label(format!("Capacity: {}", vrp.capacity));
+                show_instance(ui, &vrp);
                 ui.separator();
-                show_solutions(ui, &solutions, &mut visible_solution, &theme);
+                show_solutions(ui, &vrp.vrp_name, &solutions, &mut visible_solution, &theme);
                 ui.separator();
                 if let Some(selection) = selection {
                     match &*selection {
@@ -102,8 +100,27 @@ fn draw_egui(
     Ok(())
 }
 
+fn show_instance(ui: &mut Ui, vrp: &Vrp) {
+    ui.heading(RichText::new(&vrp.meta.name).strong());
+    ui.label(&vrp.meta.comment);
+    egui::Grid::new("instance-details")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label("Node count");
+            ui_number(&vrp.node_coords.len(), ui);
+            ui.end_row();
+            ui.label("Edge-weight-type");
+            ui_number(&vrp.edge_weight_type, ui);
+            ui.end_row();
+            ui.label("Capacity");
+            ui_number(&vrp.capacity, ui);
+            ui.end_row();
+        });
+}
+
 fn show_solutions(
     ui: &mut Ui,
+    vrp_name: &str,
     solutions: &SolutionCollection,
     visible: &mut VisibleSolution,
     theme: &Theme,
@@ -111,21 +128,27 @@ fn show_solutions(
     if solutions.is_empty() {
         ui.label("No solutions yet");
     } else {
-        show_solutions_bar_chart(ui, solutions, theme);
+        show_solutions_bar_chart(ui, vrp_name, solutions, theme);
         ui.separator();
         for (i, solution) in solutions.iter().enumerate() {
             show_solution(solution, i, visible, ui, theme);
         }
     }
 }
-fn show_solutions_bar_chart(ui: &mut Ui, solutions: &SolutionCollection, theme: &Theme) {
+fn show_solutions_bar_chart(
+    ui: &mut Ui,
+    vrp_name: &str,
+    solutions: &SolutionCollection,
+    theme: &Theme,
+) {
     let mut objectives: Vec<_> = solutions.iter().flat_map(|s| s.objective()).collect();
     objectives.sort();
     if objectives.is_empty() {
         objectives.push(100);
     }
-    let min = objectives[0].min(solutions.best().unwrap_or(u64::MAX)) as f64 * 0.8;
-    let max = objectives[objectives.len() - 1].max(solutions.best().unwrap_or(u64::MIN)) as f64
+    let min = objectives[0].min(SETTINGS.get_bks(vrp_name).unwrap_or(u64::MAX)) as f64 * 0.8;
+    let max = objectives[objectives.len() - 1].max(SETTINGS.get_bks(vrp_name).unwrap_or(u64::MIN))
+        as f64
         * 1.1
         + 1.0;
 
@@ -162,8 +185,9 @@ fn show_solutions_bar_chart(ui: &mut Ui, solutions: &SolutionCollection, theme: 
                     );
                 }
             }
-            if let Some(optimum) = solutions.best() {
-                plot_ui.hline(HLine::new("Known optimum", optimum as f64));
+            println!("BKS for {vrp_name}: {:?}", SETTINGS.get_bks(vrp_name));
+            if let Some(optimum) = SETTINGS.get_bks(vrp_name) {
+                plot_ui.hline(HLine::new("Best known solution", optimum as f64));
             }
         });
 }
