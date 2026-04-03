@@ -241,7 +241,7 @@ impl Display for EdgeWeightType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             EdgeWeightType::Euclidian => "Euclidian",
-            EdgeWeightType::Ceil => "Cail",
+            EdgeWeightType::Ceil => "Ceil",
             EdgeWeightType::Manhattan => "Manhattan",
         })
     }

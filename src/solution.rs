@@ -417,7 +417,7 @@ impl SolutionCollection {
                 }
             }
             None => {
-                if is_solution_line(line) {
+                if self.is_solution_line(line) {
                     self.current_solution_start = Some(self.source.last_line());
                 }
             }
@@ -436,10 +436,6 @@ impl SolutionCollection {
             state = state.max(s.state());
         }
         state
-    }
-
-    pub fn best(&self) -> Option<u64> {
-        self.solutions.iter().flat_map(|s| s.objective()).max()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -494,16 +490,16 @@ impl SolutionCollection {
         )
     }
     fn filter(&self) -> impl Fn(&Loc<&str>) -> bool {
-        let validation = self.validation;
-        move |line| {
-            let is_bench_line = line.starts_with("BENCH-LABEL");
-            let is_comment_line = line.starts_with("COMMENT");
-            let is_terminating_line = is_terminating_line(line);
-            match validation {
-                ValidationMode::Strict => true,
-                ValidationMode::Bench | ValidationMode::Relaxed => {
-                    !(is_bench_line || is_comment_line || is_terminating_line)
-                }
+        move |line| self.is_solution_line(line)
+    }
+    fn is_solution_line(&self, line: &str) -> bool {
+        let is_bench_line = line.starts_with("BENCH-LABEL");
+        let is_comment_line = line.starts_with("COMMENT");
+        let is_terminating_line = is_terminating_line(line);
+        match self.validation {
+            ValidationMode::Strict => true,
+            ValidationMode::Bench | ValidationMode::Relaxed => {
+                !(is_bench_line || is_comment_line || is_terminating_line)
             }
         }
     }
@@ -525,15 +521,6 @@ impl<'a> IntoIterator for &'a SolutionCollection {
     }
 }
 
-fn is_solution_line(line: &str) -> bool {
-    !is_non_solution_line(line)
-}
-fn is_non_solution_line(line: &str) -> bool {
-    let is_bench_line = line.starts_with("BENCH-LABEL");
-    let is_comment_line = line.starts_with("COMMENT");
-    let is_terminating_line = is_terminating_line(line);
-    is_bench_line || is_comment_line || is_terminating_line
-}
 fn is_terminating_line(line: &str) -> bool {
     line.trim().is_empty()
 }
