@@ -4,6 +4,9 @@ use std::{num::NonZeroUsize, path::PathBuf};
 use crate::solution::SolutionState;
 
 #[derive(Debug, Clone, Parser)]
+#[command(
+    about = "Verify the correctness of CVRP solutions, visualize instances and benchmark CVRP-solvers."
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: CommandAction,

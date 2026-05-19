@@ -111,4 +111,8 @@ impl SourceLayout {
     pub fn as_str(&self) -> &str {
         &self.source
     }
+
+    pub fn total_line_count(&self) -> usize {
+        self.lines.len()
+    }
 }

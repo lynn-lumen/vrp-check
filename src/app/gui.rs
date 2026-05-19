@@ -16,7 +16,7 @@ use crate::{
     check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
     diagnostics::Severity,
-    parsing::Loc,
+    parsing::{Line, Loc},
     solution::{
         ParseSolutionError, Route, Solution, SolutionCollection, SolutionContent, SolutionState,
     },
@@ -34,6 +34,7 @@ impl Plugin for GuiPlugin {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_egui(
     mut contexts: EguiContexts,
     mut visible_solution: ResMut<VisibleSolution>,
@@ -42,27 +43,11 @@ fn draw_egui(
     selection: Option<Res<Selection>>,
     process: NonSend<ChildProcessWatcher>,
     theme: Res<Theme>,
+    mut show_source: Local<bool>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     egui_extras::install_image_loaders(ctx);
-    egui::SidePanel::right("vrp-solutions-panel")
-        .min_width(300.0)
-        .show(ctx, |ui| {
-            ScrollArea::vertical().show(ui, |ui| {
-                show_instance(ui, &vrp);
-                ui.separator();
-                show_solutions(ui, &vrp.vrp_name, &solutions, &mut visible_solution, &theme);
-                ui.separator();
-                if let Some(selection) = selection {
-                    match &*selection {
-                        Selection::Point(id) => {
-                            let node = vrp.node_coords.get(id).unwrap();
-                            // ui_for_value_readonly(node, ui, &type_registry.0.read()); // TODO without bevy-inspector-egui
-                        }
-                    }
-                }
-            });
-        });
+
     egui::TopBottomPanel::bottom("status-panel").show(ctx, |ui| {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -87,7 +72,7 @@ fn draw_egui(
                     }
                     _ => (),
                 }
-                ui.label(status.to_string());
+                ui.toggle_value(&mut show_source, status.to_string());
             });
 
             if let Some(command) = process.command() {
@@ -97,6 +82,51 @@ fn draw_egui(
             }
         });
     });
+
+    egui::SidePanel::right("vrp-solutions-panel")
+        .min_width(300.0)
+        .show(ctx, |ui| {
+            ScrollArea::vertical().show(ui, |ui| {
+                show_instance(ui, &vrp);
+                ui.separator();
+                show_solutions(ui, &vrp.vrp_name, &solutions, &mut visible_solution, &theme);
+                ui.separator();
+                if let Some(selection) = selection {
+                    match &*selection {
+                        Selection::Point(id) => {
+                            let node = vrp.node_coords.get(id).unwrap();
+                            // ui_for_value_readonly(node, ui, &type_registry.0.read()); // TODO without bevy-inspector-egui
+                        }
+                    }
+                }
+            });
+        });
+    egui::SidePanel::left("source-panel")
+        .min_width(300.0)
+        .show_animated(ctx, *show_source, |ui| {
+            let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
+            egui::ScrollArea::vertical()
+                .stick_to_bottom(true)
+                .show_rows(
+                    ui,
+                    row_height,
+                    solutions.source().total_line_count(),
+                    |ui, lines| {
+                        for line in lines {
+                            ui.label(
+                                egui::RichText::new(
+                                    solutions
+                                        .source()
+                                        .get_line(Line::from(line))
+                                        .unwrap_or_default(),
+                                )
+                                .monospace(),
+                            );
+                        }
+                    },
+                );
+        });
+
     Ok(())
 }
 
@@ -185,7 +215,7 @@ fn show_solutions_bar_chart(
                     );
                 }
             }
-            println!("BKS for {vrp_name}: {:?}", SETTINGS.get_bks(vrp_name));
+            // println!("BKS for {vrp_name}: {:?}", SETTINGS.get_bks(vrp_name));
             if let Some(optimum) = SETTINGS.get_bks(vrp_name) {
                 plot_ui.hline(HLine::new("Best known solution", optimum as f64));
             }
@@ -224,11 +254,11 @@ pub fn show_solution(
     theme: &Theme,
 ) {
     let header_collapsing_id = ui.make_persistent_id(solution_number);
-    let should_taggle = ui
+    let should_toggle = ui
         .memory_mut(|m| m.data.get_temp(header_collapsing_id))
         .unwrap_or_default();
     let mut state = CollapsingState::load_with_default_open(ui.ctx(), header_collapsing_id, false);
-    if should_taggle {
+    if should_toggle {
         state.toggle(ui);
 
         ui.memory_mut(|m| {
