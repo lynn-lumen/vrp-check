@@ -164,16 +164,16 @@ impl Settings {
             exit(1);
         };
         let mut command = Command::new(&solver);
-        command.arg(instance).args(&args);
+        command.args(&args).arg(instance);
 
         let mut command_str = String::new();
         command_str.push_str(&solver.to_string_lossy());
-        command_str.push(' ');
-        command_str.push_str(&instance.to_string_lossy());
         for arg in args.iter() {
             command_str.push(' ');
             command_str.push_str(arg);
         }
+        command_str.push(' ');
+        command_str.push_str(&instance.to_string_lossy());
 
         Ok((command, command_str))
     }

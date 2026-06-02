@@ -7,8 +7,10 @@ use crate::{
     SETTINGS,
     check::{Diagnostic, SolutionDiagnostics},
     cli::SolutionSource,
+    diagnostics::{Severity, write_diagnostic_at},
     parsing::{Line, Loc, SourceLayout, Span},
     settings::SettingsError,
+    utility::Filter,
     vrp::Vrp,
 };
 
@@ -320,6 +322,128 @@ pub enum ValidationMode {
     Relaxed,
 }
 
+#[derive(Debug, Clone, Error)]
+pub enum LocalSearchErrorKind {
+    #[error("The beginning of a new tier was indicated but no tier index was given.")]
+    MissingTierIndex,
+    #[error("Failed to parse the tier index: {0}")]
+    InvalidTierIndex(ParseIntError),
+    #[error("Failed to parse the operator improvement: {0}")]
+    InvalidOperatorImprovement(ParseIntError),
+    #[error("Failed to parse an operator: {0}")]
+    InvalidOperator(&'static str),
+}
+#[derive(Debug, Clone)]
+pub struct LocalSearchError {
+    kind: LocalSearchErrorKind,
+    span: Span,
+}
+#[derive(Debug, Clone)]
+pub struct LocalSearchOperatorMetrics {
+    operator_name: String,
+    total_improvement: u64,
+    total_time: String,
+    tier: usize,
+}
+#[derive(Debug, Clone)]
+pub struct LocalSearchMetrics {
+    name: String,
+    operators: Vec<LocalSearchOperatorMetrics>,
+}
+#[derive(Debug, Clone)]
+struct PartialLocalSearchMetrics {
+    name: String,
+    current_tier: usize,
+    operators: Vec<LocalSearchOperatorMetrics>,
+}
+impl PartialLocalSearchMetrics {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            current_tier: 0,
+            operators: vec![],
+        }
+    }
+
+    pub fn parse_line(&mut self, line: Loc<&str>) -> Result<bool, LocalSearchError> {
+        let mut tokens = line.tokens();
+        let Some(first) = tokens.next() else {
+            return Ok(false);
+        };
+        if *first == "BEGIN-TIER" {
+            let Some(tier) = tokens.next() else {
+                return Err(LocalSearchError {
+                    span: first.end(),
+                    kind: LocalSearchErrorKind::MissingTierIndex,
+                });
+            };
+            let tier: Loc<usize> =
+                tier.parse()
+                    .map_err(|err: Loc<ParseIntError>| LocalSearchError {
+                        span: err.span(),
+                        kind: LocalSearchErrorKind::InvalidTierIndex(err.take()),
+                    })?;
+
+            self.set_tier(*tier);
+            return Ok(false);
+        }
+        if *first == "END-TIER" {
+            return Ok(false);
+        }
+        if *first == "END-LOCAL-SEARCH-METRICS" {
+            return Ok(true);
+        }
+
+        let operator_name = *first.to_owned();
+        let Some(total_improvement) = tokens.next() else {
+            return Err(LocalSearchError {
+                kind: LocalSearchErrorKind::InvalidOperator(
+                    "No improvement was specified for a local search operator.",
+                ),
+                span: first.end(),
+            });
+        };
+        let total_improvement: Loc<u64> =
+            total_improvement
+                .parse()
+                .map_err(|err: Loc<ParseIntError>| LocalSearchError {
+                    span: err.span(),
+                    kind: LocalSearchErrorKind::InvalidOperatorImprovement(err.take()),
+                })?;
+        let Some(total_time) = tokens.next() else {
+            return Err(LocalSearchError {
+                kind: LocalSearchErrorKind::InvalidOperator(
+                    "No duration was specified for a local search operator.",
+                ),
+                span: total_improvement.end(),
+            });
+        };
+        self.add_operator(operator_name, *total_improvement, *total_time);
+
+        Ok(false)
+    }
+
+    pub fn set_tier(&mut self, tier: usize) {
+        self.current_tier = tier;
+    }
+
+    pub fn add_operator(&mut self, name: &str, total_improvement: u64, total_time: &str) {
+        self.operators.push(LocalSearchOperatorMetrics {
+            operator_name: name.to_owned(),
+            total_improvement,
+            total_time: total_time.to_owned(),
+            tier: self.current_tier,
+        });
+    }
+
+    pub fn finish(self) -> LocalSearchMetrics {
+        LocalSearchMetrics {
+            name: self.name,
+            operators: self.operators,
+        }
+    }
+}
+
 #[derive(Debug, Resource)]
 pub struct SolutionCollection {
     validation: ValidationMode,
@@ -331,7 +455,11 @@ pub struct SolutionCollection {
     comments: Vec<Line>,
     bench_labels: Vec<(Line, Option<Duration>)>,
 
+    local_search_metrics: Vec<LocalSearchMetrics>,
+    local_search_errors: Vec<LocalSearchError>,
+
     current_solution_start: Option<Line>,
+    current_local_search_metrics: Option<PartialLocalSearchMetrics>,
 }
 impl SolutionCollection {
     pub fn new(validation: ValidationMode, auto_print_diagnostics: bool) -> Self {
@@ -344,6 +472,9 @@ impl SolutionCollection {
 
             comments: vec![],
             bench_labels: vec![],
+            local_search_metrics: vec![],
+            local_search_errors: vec![],
+            current_local_search_metrics: None,
 
             source: SourceLayout::default(),
         }
@@ -410,6 +541,26 @@ impl SolutionCollection {
                 .push((self.source.last_line(), received_after));
         }
 
+        let mut finish_metrics = false;
+        if let Some(metrics) = &mut self.current_local_search_metrics {
+            match metrics.parse_line(self.source.last_line_loc()) {
+                Ok(true) => {
+                    finish_metrics = true;
+                }
+                Err(err) => self.local_search_errors.push(err),
+                _ => {}
+            }
+        }
+        if finish_metrics {
+            let metrics = self.current_local_search_metrics.take().unwrap().finish();
+            self.local_search_metrics.push(metrics);
+            return;
+        }
+        if line.starts_with("BEGIN-LOCAL-SEARCH-METRICS") {
+            let name = line.trim_start_matches("BEGIN-LOCAL-SEARCH-METRICS").trim();
+            self.current_local_search_metrics = Some(PartialLocalSearchMetrics::new(name));
+        }
+
         match self.current_solution_start {
             Some(start) => {
                 if is_terminating_line(line) {
@@ -417,7 +568,8 @@ impl SolutionCollection {
                 }
             }
             None => {
-                if self.is_solution_line(line) {
+                let mut in_ls_metrics = self.current_local_search_metrics.is_some();
+                if self.is_solution_line(line, &mut in_ls_metrics) {
                     self.current_solution_start = Some(self.source.last_line());
                 }
             }
@@ -428,10 +580,48 @@ impl SolutionCollection {
         if let Some(start) = self.current_solution_start {
             self.parse(start, vrp);
         };
+        if let Some(metrics) = self.current_local_search_metrics.take() {
+            self.local_search_metrics.push(metrics.finish());
+        }
+    }
+
+    pub fn local_search_metrics_csv_header(prefix: &str) -> String {
+        let mut result = String::from(prefix);
+        result.push_str("metrics name, tier, operator name, total improvement, total time");
+        result
+    }
+    pub fn local_search_metrics_csv(&self, row_prefix: &str) -> String {
+        let mut result = String::new();
+        for metrics in &self.local_search_metrics {
+            for op in &metrics.operators {
+                result.push_str(row_prefix);
+                result.push_str(&format!(
+                    "{}, {}, {}, {}, {}\n",
+                    metrics.name, op.tier, op.operator_name, op.total_improvement, op.total_time
+                ));
+            }
+        }
+        result
+    }
+
+    pub fn print_local_search_diagnostics(&self) {
+        for e in &self.local_search_errors {
+            let _ = write_diagnostic_at(
+                std::io::stdout(),
+                &self.source,
+                Severity::Error,
+                &e.kind.to_string(),
+                e.span,
+            );
+        }
     }
 
     pub fn state(&self) -> SolutionState {
-        let mut state = SolutionState::Valid;
+        let mut state = if self.local_search_errors.is_empty() {
+            SolutionState::Valid
+        } else {
+            SolutionState::Invalid
+        };
         for s in &self.solutions {
             state = state.max(s.state());
         }
@@ -470,7 +660,7 @@ impl SolutionCollection {
         let new_solution = Solution::parse_lines(
             self.source
                 .iter_lines_from(start_line)
-                .filter(self.filter()),
+                .filter_with(false, self.filter()),
             self.source.end(),
             self.reject_as_second() && !self.solutions.is_empty(),
             vrp,
@@ -489,17 +679,25 @@ impl SolutionCollection {
             ValidationMode::Bench | ValidationMode::Strict
         )
     }
-    fn filter(&self) -> impl Fn(&Loc<&str>) -> bool {
-        move |line| self.is_solution_line(line)
+    fn filter(&self) -> impl Fn(&Loc<&str>, &mut bool) -> bool {
+        move |line, in_ls_metrics| self.is_solution_line(line, in_ls_metrics)
     }
-    fn is_solution_line(&self, line: &str) -> bool {
+    fn is_solution_line(&self, line: &str, in_ls_metrics: &mut bool) -> bool {
+        if line.starts_with("BEGIN-LOCAL-SEARCH-METRICS") {
+            *in_ls_metrics = true;
+        }
+        let is_ls_metrics_line = *in_ls_metrics;
+        if line.starts_with("END-LOCAL-SEARCH-METRICS") {
+            *in_ls_metrics = false;
+        }
+
         let is_bench_line = line.starts_with("BENCH-LABEL");
         let is_comment_line = line.starts_with("COMMENT");
         let is_terminating_line = is_terminating_line(line);
         match self.validation {
             ValidationMode::Strict => true,
             ValidationMode::Bench | ValidationMode::Relaxed => {
-                !(is_bench_line || is_comment_line || is_terminating_line)
+                !(is_bench_line || is_comment_line || is_terminating_line || is_ls_metrics_line)
             }
         }
     }

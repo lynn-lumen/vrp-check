@@ -108,6 +108,10 @@ impl SourceLayout {
             .map(|range| &self.source[*range])
     }
 
+    pub fn last_line_loc(&self) -> Loc<&str> {
+        self.iter_lines_from(self.last_line()).last().unwrap()
+    }
+
     pub fn as_str(&self) -> &str {
         &self.source
     }

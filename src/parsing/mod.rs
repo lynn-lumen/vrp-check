@@ -116,6 +116,10 @@ impl<T> Loc<T> {
         }
     }
 
+    pub fn take(self) -> T {
+        self.value
+    }
+
     pub fn map<S>(self, f: impl FnOnce(T) -> S) -> Loc<S> {
         Loc {
             value: f(self.value),

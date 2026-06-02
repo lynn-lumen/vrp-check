@@ -27,6 +27,7 @@ mod diagnostics;
 mod parsing;
 mod settings;
 mod solution;
+mod utility;
 mod vrp;
 
 pub static SETTINGS: LazyLock<Settings> = LazyLock::new(settings::load_vrp_settings);

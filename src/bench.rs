@@ -11,7 +11,7 @@ use crate::{
     SETTINGS,
     child::{ChildProcessStatus, ChildProcessWatcher},
     cli::SolverArgs,
-    solution::ValidationMode,
+    solution::{SolutionCollection, ValidationMode},
     vrp::{EdgeWeightType, Vrp},
 };
 
@@ -50,7 +50,7 @@ pub fn bench(
         for i in 1..=samples {
             print!("\tStarting run {i:>2}/{samples} ...   ");
             std::io::stdout().flush()?;
-            let bench = bench_program(solver.clone(), &p.path(), watch_ram, &vrp)?;
+            let bench = bench_program(solver.clone(), &p.path(), watch_ram, &vrp, i)?;
             if let Some(bench) = bench {
                 timings.push(bench);
             }
@@ -79,6 +79,7 @@ fn bench_program(
     instance: &Path,
     watch_ram: bool,
     vrp: &Vrp,
+    run_number: usize,
 ) -> std::io::Result<Option<BenchResult>> {
     let (mut child, mut solutions) = ChildProcessWatcher::new_from_command(
         solver,
@@ -130,6 +131,7 @@ fn bench_program(
             SETTINGS.update_bks(&vrp.vrp_name, solution, solutions.source());
         } else {
             println!();
+            solutions.print_local_search_diagnostics();
             solution.print_diagnostics(solutions.source())?;
             return Ok(None);
         }
@@ -138,6 +140,8 @@ fn bench_program(
     Ok(Some(BenchResult {
         comments,
         total,
+        local_search_metrics: solutions
+            .local_search_metrics_csv(&format!("{}, {}, ", vrp.vrp_name, run_number)),
         peak_ram: child.peak_ram().unwrap_or_default(),
         objective: solutions
             .iter()
@@ -206,6 +210,14 @@ impl MeasurementCollection {
             csv.push_str(l);
         }
         csv.push('\n');
+        let file_name = file
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .replace(".csv", "-local-search.csv");
+        let ls_file = file.with_file_name(file_name);
+        let mut combined = SolutionCollection::local_search_metrics_csv_header("vrp, run, ");
+        combined.push('\n');
 
         for m in self
             .manhattan
@@ -214,6 +226,10 @@ impl MeasurementCollection {
             .chain(&self.euclidian.measurements)
             .chain(&self.ceil.measurements)
         {
+            for t in &m.timings {
+                combined.push_str(&t.local_search_metrics);
+            }
+
             let bks = m.bks.map(|bks| bks.to_string()).unwrap_or_default();
             let shared = format!("{}, {}, {}, {}", m.vrp_name, m.n, bks, m.metric);
             for b in &m.timings {
@@ -238,6 +254,8 @@ impl MeasurementCollection {
 
         std::fs::create_dir_all(file.parent().unwrap())?;
         std::fs::write(file, csv)?;
+        std::fs::create_dir_all(ls_file.parent().unwrap())?;
+        std::fs::write(ls_file, combined)?;
         println!("Saved the benchmark-data at {}", file.to_string_lossy());
         Ok(())
     }
@@ -307,6 +325,7 @@ impl Measurement {
 struct BenchResult {
     objective: u64,
     total: Duration,
+    local_search_metrics: String,
     peak_ram: u64,
     comments: Vec<(String, Duration)>,
 }
