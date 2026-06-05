@@ -1,0 +1,24 @@
+output    = { SOI ~ NEWLINE* ~ (component ~ NEWLINE*)+ ~ EOI }
+component = { solution | local_search_metrics | comment | bench_label }
+
+comment     = { ("COMMENT" | "//") ~ text }
+bench_label = { "BENCH-LABEL" ~ text }
+
+solution = { "OBJECTIVE" ~ non_negative_integer ~ NEWLINE ~ (route ~ NEWLINE)+ }
+route    = { "ROUTE" ~ positive_integer ~ (non_negative_integer)+ }
+
+local_search_metrics  = {
+    "BEGIN-LOCAL-SEARCH-METRICS" ~ text ~ NEWLINE+ ~ (local_search_tier ~ NEWLINE+)+ ~ "END-LOCAL-SEARCH-METRICS"
+}
+local_search_tier     = {
+    "BEGIN-TIER" ~ non_negative_integer ~ NEWLINE+ ~ (!"END-TIER" ~ local_search_operator ~ NEWLINE+)* ~ "END-TIER"
+}
+local_search_operator = { word ~ non_negative_integer ~ word }
+
+text                 = @{ (!NEWLINE ~ ANY)+ }
+word                 = @{ (!("|" | " " | "\t" | "\r" | "\n") ~ ANY)+ }
+integer              = @{ ("-" | "+")? ~ ASCII_DIGIT+ }
+non_negative_integer = @{ ASCII_DIGIT+ }
+positive_integer     = @{ ASCII_NONZERO_DIGIT ~ ASCII_DIGIT* }
+
+WHITESPACE = _{ " " | "\t" }

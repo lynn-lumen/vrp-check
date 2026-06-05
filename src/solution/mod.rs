@@ -14,6 +14,8 @@ use crate::{
     vrp::Vrp,
 };
 
+// mod parsing;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SolutionState {
     Valid = 0,
@@ -51,6 +53,16 @@ pub struct Solution {
     pub content: SolutionContent,
 }
 impl Solution {
+    fn new(objective: Loc<u64>, routes: Vec<Loc<Route>>, vrp: &Vrp) -> Self {
+        Self {
+            content: SolutionContent::Parsed {
+                diagnostics: SolutionDiagnostics::diagnose(&objective, &routes, vrp),
+                objective,
+                routes,
+            },
+        }
+    }
+
     fn parse_lines<'a>(
         mut lines: impl Iterator<Item = Loc<&'a str>>,
         end: Span,
