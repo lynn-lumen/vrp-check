@@ -1,13 +1,19 @@
-use pest::iterators::Pair;
-use solution_pest::*;
+use output_pest::*;
+use pest::{
+    Parser,
+    error::{Error, LineColLocation},
+    iterators::{Pair, Pairs},
+};
 
 use crate::{
     parsing::{Line, Loc, Position, Span},
-    solution::{LocalSearchMetrics, LocalSearchOperatorMetrics, Route, Solution},
+    solution::{
+        LocalSearchMetrics, LocalSearchOperatorMetrics, ParseSolutionError, Route, Solution,
+    },
     vrp::Vrp,
 };
 
-mod solution_pest {
+mod output_pest {
     use pest_derive::Parser;
 
     #[derive(Parser)]
@@ -15,32 +21,64 @@ mod solution_pest {
     pub struct SolutionParser;
 }
 
-// ── helpers ────────────────────────────────────────────────────────────
+#[derive(Debug)]
+enum Copmonent {
+    Comment(Line),
+    BenchLabel(Line),
+    LocalSearchMetrics(LocalSearchMetrics),
+    NodeData(NodeData),
+    RouteData(RouteData),
+    Statistics { start: Line, end: Line },
+}
+
+pub fn parse(
+    input: &str,
+    line_offset: &Line,
+) -> Result<Vec<Component>, Vec<Loc<ParseSolutionError>>> {
+    let output = output_pest::SolutionParser::parse(Rule::output, input);
+    match output {
+        Ok(v) => parse_output(output, line_offset),
+        Err(err) => Err(vec![map_err(err, line_offset)]),
+    }
+}
+
+fn parse_output(pairs: Pairs<Rule>) -> Result<Vec<Component>, Vec<Loc<ParseSolutionError>>> {}
+
+fn map_span(loc: LineColLocation, line_offset: &Line) -> Span {
+    match loc {
+        LineColLocation::Pos((line, col)) => {
+            Span::new_inline(line_offset.offset(line as isize).unwrap(), col, col)
+        }
+        LineColLocation::Span((start_line, start_col), (end_line, end_col)) => Span::new(
+            line_offset.offset(start_line as isize).unwrap(),
+            start_col,
+            line_offset.offset(end_line as isize).unwrap(),
+            end_col,
+        ),
+    }
+}
+
+fn map_err(err: Error<Rule>, line_offset: &Line) -> Loc<ParseSolutionError> {
+    Loc::new(
+        ParseSolutionError::Pest(err.variant.message()),
+        map_span(err.line_col, line_offset),
+    )
+}
 
 fn make_span(pair: &Pair<Rule>, line_offset: &Line) -> Span {
-    let start_pos = pair.as_span().start_pos();
-    let end_pos = pair.as_span().end_pos();
-
-    let (start_line, start_col) = start_pos.line_col();
-    let (end_line, end_col) = end_pos.line_col();
-
-    Span {
-        start: Position {
-            line: Line(start_line + line_offset.0),
-            column: start_col,
-        },
-        end: Position {
-            line: Line(end_line + line_offset.0),
-            column: end_col,
-        },
-    }
+    let (start_line, start_col) = pair.as_span().start_pos().line_col();
+    let (end_line, end_col) = pair.as_span().end_pos().line_col();
+    Span::new(
+        line_offset.offset(start_line as isize).unwrap(),
+        start_col,
+        line_offset.offset(end_line as isize).unwrap(),
+        end_col,
+    )
 }
 
 fn loc<T>(value: T, pair: &Pair<Rule>, line_offset: &Line) -> Loc<T> {
     Loc::new(value, make_span(pair, line_offset))
 }
-
-// ── per-rule parsers ────────────────────────────────────────────────────────────
 
 fn parse_route(pair: Pair<Rule>, line_offset: &Line) -> Loc<Route> {
     // pair.as_rule() == Rule::route
@@ -64,7 +102,6 @@ fn parse_route(pair: Pair<Rule>, line_offset: &Line) -> Loc<Route> {
 }
 
 fn parse_solution(pair: Pair<Rule>, line_offset: &Line, vrp: &Vrp) -> Solution {
-    // Grammar: "OBJECTIVE" ~ non_negative_integer ~ NEWLINE ~ (route ~ NEWLINE)+
     let mut inner = pair.into_inner();
 
     let obj_pair = inner.next().expect("objective value");

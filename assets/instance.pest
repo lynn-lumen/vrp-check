@@ -1,0 +1,28 @@
+instance         = { SOI ~ components+ ~ eof ~ EOI }
+components       = { (name_line | comment_section | type | dimension | capacity | edge_weight_type | node_coords | demand_section | depot_section) ~ NEWLINE? }
+name_line        = { "NAME" ~ ":" ~ text }
+comment_section  = { comment_line ~ (NEWLINE+ ~ comment_line)* }
+comment_line     = { "COMMENT" ~ ":" ~ text }
+type             = { "TYPE" ~ ":" ~ "CVRP" }
+dimension        = { "DIMENSION" ~ ":" ~ positive_integer }
+capacity         = { "CAPACITY" ~ ":" ~ positive_integer }
+edge_weight_type = { "EDGE_WEIGHT_TYPE" ~ ":" ~ ("EUC_2D" | "MAN_2D" | "CEIL_2D") }
+
+node_coords = { "NODE_COORD_SECTION" ~ (NEWLINE+ ~ coordinate)+ }
+coordinate  = { non_negative_integer ~ integer ~ integer }
+
+demand_section = { "DEMAND_SECTION" ~ (NEWLINE+ ~ demand)+ }
+demand         = { non_negative_integer ~ non_negative_integer }
+
+depot_section = { "DEPOT_SECTION" ~ (NEWLINE+ ~ depot)+ ~ (NEWLINE+ ~ "-1") }
+depot         = { non_negative_integer }
+
+eof = { NEWLINE* ~ "EOF" ~ NEWLINE* }
+
+integer              = @{ ("-" | "+")? ~ ASCII_DIGIT+ }
+non_negative_integer = @{ ASCII_DIGIT+ }
+positive_integer     = @{ ASCII_NONZERO_DIGIT ~ ASCII_DIGIT* }
+
+text = @{ (!NEWLINE ~ ANY)+ }
+
+WHITESPACE = _{ " " | "\t" }

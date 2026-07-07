@@ -52,12 +52,12 @@ impl ChildProcessWatcher {
         auto_print_diagnostics: bool,
         watch_ram: bool,
         vrp_name: &str,
+        run_number: Option<usize>,
     ) -> Result<(Self, SolutionCollection), Error> {
         let cache_file = (!solver.no_cache)
             .then(|| SETTINGS.cache_file(vrp_name).ok())
             .flatten();
-        let (command, command_str) =
-            SETTINGS.solver_command(solver.solver, solver.solver_args, instance)?;
+        let (command, command_str) = SETTINGS.solver_command(solver, run_number, instance)?;
         let receiver = spawn_process(command, watch_ram)?;
 
         let child = Self {

@@ -1,5 +1,9 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use std::{num::NonZeroUsize, path::PathBuf};
+use std::{
+    num::{NonZeroUsize, ParseIntError},
+    path::PathBuf,
+    str::FromStr,
+};
 
 use crate::solution::SolutionState;
 
@@ -99,14 +103,39 @@ impl GuiCondition {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub enum Seed {
+    /// Do not give any seed to the solver.
+    #[default]
+    Omit,
+    /// Pass the given value as the seed to the solver.
+    Fixed(u32),
+    /// Pass the number of the current run to the solver. If not running a benchmark, the seed will default to zero.
+    RunNumber,
+}
+impl FromStr for Seed {
+    type Err = ParseIntError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "omit" => Ok(Self::Omit),
+            "run-number" => Ok(Self::RunNumber),
+            _ => Ok(Self::Fixed(s.parse()?)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Args)]
 pub struct SolverArgs {
     /// Whether to cache the solution(s) produced by the solver.
     #[arg(long, short, default_value = "false")]
     pub no_cache: bool,
 
+    /// Specify the seed to pass to the solver, if any.
+    #[arg(long, default_value = "omit")]
+    pub seed: Seed,
+
     /// The solver to use. This is the program producing the solution to the given VRP-instance.
-    #[arg(long, short, default_value = None)]
+    #[arg(long, default_value = None)]
     pub solver: Option<PathBuf>,
 
     /// Arguments for the solver. Anything you pass in here will be passed as is to the solver.

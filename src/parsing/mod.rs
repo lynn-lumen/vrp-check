@@ -10,6 +10,16 @@ pub struct Span {
     end: Position,
 }
 impl Span {
+    pub fn new(start_line: Line, start_col: usize, end_line: Line, end_col: usize) -> Self {
+        Self {
+            start: Position::new(start_line, start_col),
+            end: Position::new(end_line, end_col),
+        }
+    }
+    pub fn new_inline(line: Line, start_col: usize, end_col: usize) -> Self {
+        Self::new(line, start_col, line, end_col)
+    }
+
     pub fn union(&self, other: Self) -> Self {
         Self {
             start: self.start.min(other.start),

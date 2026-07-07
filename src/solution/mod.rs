@@ -137,7 +137,7 @@ impl Solution {
         }
         Ok(())
     }
-    pub fn print_summary(&self, time: Option<Duration>) {
+    pub fn print_summary(&self, time: Option<Duration>, vrp_name: &str) {
         let mut errs = 0;
         let mut warnings = 0;
         match &self.content {
@@ -159,6 +159,28 @@ impl Solution {
         }
         if warnings > 0 {
             print!(", {warnings} {}", "warnings".yellow());
+        }
+        if let SolutionContent::Parsed { objective, .. } = &self.content {
+            let objective = **objective;
+            if let Some(bks) = SETTINGS.get_bks(vrp_name) {
+                if objective <= bks {
+                    print!("{}", format!(" (bks reached: {})", objective).blue());
+                } else {
+                    print!(
+                        "{}",
+                        format!(
+                            " (gap: {:.2}%)",
+                            100.0 * (objective as f64) / (bks as f64) - 100.0
+                        )
+                        .dimmed()
+                    );
+                }
+            } else {
+                print!(
+                    "{}",
+                    format!(" (unknown gap, objective: {})", objective).dimmed()
+                );
+            }
         }
         if let Some(time) = time {
             print!("{}", format!(" (generated in {time:?})").dimmed())
@@ -679,7 +701,7 @@ impl SolutionCollection {
         );
         if self.auto_print_diagnostics {
             let _ = new_solution.print_diagnostics(&self.source);
-            new_solution.print_summary(None);
+            new_solution.print_summary(None, &vrp.vrp_name);
         }
 
         self.solutions.push(new_solution);

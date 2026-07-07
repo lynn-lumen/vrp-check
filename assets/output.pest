@@ -1,5 +1,5 @@
-output    = { SOI ~ NEWLINE* ~ (component ~ NEWLINE*)+ ~ EOI }
-component = { solution | local_search_metrics | comment | bench_label }
+output    = { SOI ~ NEWLINE* ~ (component ~ NEWLINE*)* ~ EOI }
+component = { solution | local_search_metrics | node_data | route_data | comment | bench_label }
 
 comment     = { ("COMMENT" | "//") ~ text }
 bench_label = { "BENCH-LABEL" ~ text }
@@ -14,6 +14,16 @@ local_search_tier     = {
     "BEGIN-TIER" ~ non_negative_integer ~ NEWLINE+ ~ (!"END-TIER" ~ local_search_operator ~ NEWLINE+)* ~ "END-TIER"
 }
 local_search_operator = { word ~ non_negative_integer ~ word }
+
+node_data = {
+	"BEGIN-NODE-DATA" ~ text ~NEWLINE+ ~ (!"END-NODE-DATA" ~ text ~ NEWLINE+)* ~ "END-NODE-DATA"
+}
+route_data = {
+	"BEGIN-ROUTE-DATA" ~ text ~NEWLINE+ ~ (!"END-ROUTE-DATA" ~ text ~ NEWLINE+)* ~ "END-ROUTE-DATA"
+}
+statistics = {
+	"BEGIN-STATISTICS" ~ text ~NEWLINE+ ~ (!"END-STATISTICS" ~ text ~ NEWLINE+)* ~ "END-STATISTICS"
+}
 
 text                 = @{ (!NEWLINE ~ ANY)+ }
 word                 = @{ (!("|" | " " | "\t" | "\r" | "\n") ~ ANY)+ }

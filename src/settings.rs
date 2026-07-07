@@ -9,6 +9,7 @@ use std::{
 use thiserror::Error;
 
 use crate::{
+    cli::SolverArgs,
     diagnostics::{Severity, write_diagnostic_detatched},
     parsing::SourceLayout,
     solution::{Solution, SolutionState},
@@ -141,20 +142,20 @@ impl Settings {
 
     pub fn solver_command(
         &self,
-        solver: Option<PathBuf>,
-        args: Vec<String>,
+        solver_args: SolverArgs,
+        run_number: Option<usize>,
         instance: &Path,
     ) -> std::io::Result<(Command, String)> {
-        let (solver, args) = if let Some(CommandRepr {
+        let (solver, mut args) = if let Some(CommandRepr {
             command: stored_solver,
             args: stored_args,
         }) = self.solver.clone()
         {
-            let mut args = args;
+            let mut args = solver_args.solver_args;
             args.extend_from_slice(&stored_args);
-            (solver.unwrap_or(stored_solver), args)
-        } else if let Some(solver) = solver {
-            (solver, args)
+            (solver_args.solver.unwrap_or(stored_solver), args)
+        } else if let Some(solver) = solver_args.solver {
+            (solver, solver_args.solver_args)
         } else {
             let _ = write_diagnostic_detatched(
                 std::io::stderr(),
@@ -163,6 +164,13 @@ impl Settings {
             );
             exit(1);
         };
+        match solver_args.seed {
+            crate::cli::Seed::Omit => (),
+            crate::cli::Seed::Fixed(n) => args.push(format!("--seed={n}")),
+            crate::cli::Seed::RunNumber => {
+                args.push(format!("--seed={}", run_number.unwrap_or_default()))
+            }
+        }
         let mut command = Command::new(&solver);
         command.args(&args).arg(instance);
 

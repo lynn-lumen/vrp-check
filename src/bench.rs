@@ -88,6 +88,7 @@ fn bench_program(
         false,
         watch_ram,
         &vrp.vrp_name,
+        Some(run_number),
     )?;
     loop {
         match child.status() {
@@ -135,7 +136,7 @@ fn bench_program(
             solution.print_diagnostics(solutions.source())?;
             return Ok(None);
         }
-        solution.print_summary(Some(total));
+        solution.print_summary(Some(total), &vrp.vrp_name);
     }
     Ok(Some(BenchResult {
         comments,
