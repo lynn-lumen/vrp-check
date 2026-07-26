@@ -1,6 +1,12 @@
 use bevy::ecs::resource::Resource;
 use owo_colors::OwoColorize;
-use std::{fmt::Display, num::ParseIntError, path::PathBuf, time::Duration};
+use std::{
+    collections::HashMap,
+    fmt::Display,
+    num::{ParseFloatError, ParseIntError},
+    path::PathBuf,
+    time::Duration,
+};
 use thiserror::Error;
 
 use crate::{
@@ -13,8 +19,6 @@ use crate::{
     utility::Filter,
     vrp::Vrp,
 };
-
-// mod parsing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SolutionState {
@@ -53,6 +57,7 @@ pub struct Solution {
     pub content: SolutionContent,
 }
 impl Solution {
+    #[allow(unused)]
     fn new(objective: Loc<u64>, routes: Vec<Loc<Route>>, vrp: &Vrp) -> Self {
         Self {
             content: SolutionContent::Parsed {
@@ -357,7 +362,7 @@ pub enum ValidationMode {
 }
 
 #[derive(Debug, Clone, Error)]
-pub enum LocalSearchErrorKind {
+pub enum BlockErrorKind {
     #[error("The beginning of a new tier was indicated but no tier index was given.")]
     MissingTierIndex,
     #[error("Failed to parse the tier index: {0}")]
@@ -366,10 +371,23 @@ pub enum LocalSearchErrorKind {
     InvalidOperatorImprovement(ParseIntError),
     #[error("Failed to parse an operator: {0}")]
     InvalidOperator(&'static str),
+
+    #[error("The first column of a node-data-section must be named 'node' but was named '{0}'")]
+    NoNodeColumn(String),
+    #[error("A node-data-section must contain at least one column besides the 'node' column")]
+    EmptyNodeData,
+    #[error("Failed to parse node id: {0}")]
+    InvalidNodeId(ParseIntError),
+    #[error("Failed to parse node data: {0}")]
+    InvalidNodeData(ParseFloatError),
+    #[error(
+        "Each row of a node-data section must have as many columns as were declared. There were {0} columns declared but {1} present."
+    )]
+    DifferingColumnCounts(usize, usize),
 }
 #[derive(Debug, Clone)]
-pub struct LocalSearchError {
-    kind: LocalSearchErrorKind,
+pub struct BlockError {
+    kind: BlockErrorKind,
     span: Span,
 }
 #[derive(Debug, Clone)]
@@ -399,24 +417,22 @@ impl PartialLocalSearchMetrics {
         }
     }
 
-    pub fn parse_line(&mut self, line: Loc<&str>) -> Result<bool, LocalSearchError> {
+    pub fn parse_line(&mut self, line: Loc<&str>) -> Result<bool, BlockError> {
         let mut tokens = line.tokens();
         let Some(first) = tokens.next() else {
             return Ok(false);
         };
         if *first == "BEGIN-TIER" {
             let Some(tier) = tokens.next() else {
-                return Err(LocalSearchError {
+                return Err(BlockError {
                     span: first.end(),
-                    kind: LocalSearchErrorKind::MissingTierIndex,
+                    kind: BlockErrorKind::MissingTierIndex,
                 });
             };
-            let tier: Loc<usize> =
-                tier.parse()
-                    .map_err(|err: Loc<ParseIntError>| LocalSearchError {
-                        span: err.span(),
-                        kind: LocalSearchErrorKind::InvalidTierIndex(err.take()),
-                    })?;
+            let tier: Loc<usize> = tier.parse().map_err(|err: Loc<ParseIntError>| BlockError {
+                span: err.span(),
+                kind: BlockErrorKind::InvalidTierIndex(err.take()),
+            })?;
 
             self.set_tier(*tier);
             return Ok(false);
@@ -430,8 +446,8 @@ impl PartialLocalSearchMetrics {
 
         let operator_name = *first.to_owned();
         let Some(total_improvement) = tokens.next() else {
-            return Err(LocalSearchError {
-                kind: LocalSearchErrorKind::InvalidOperator(
+            return Err(BlockError {
+                kind: BlockErrorKind::InvalidOperator(
                     "No improvement was specified for a local search operator.",
                 ),
                 span: first.end(),
@@ -440,13 +456,13 @@ impl PartialLocalSearchMetrics {
         let total_improvement: Loc<u64> =
             total_improvement
                 .parse()
-                .map_err(|err: Loc<ParseIntError>| LocalSearchError {
+                .map_err(|err: Loc<ParseIntError>| BlockError {
                     span: err.span(),
-                    kind: LocalSearchErrorKind::InvalidOperatorImprovement(err.take()),
+                    kind: BlockErrorKind::InvalidOperatorImprovement(err.take()),
                 })?;
         let Some(total_time) = tokens.next() else {
-            return Err(LocalSearchError {
-                kind: LocalSearchErrorKind::InvalidOperator(
+            return Err(BlockError {
+                kind: BlockErrorKind::InvalidOperator(
                     "No duration was specified for a local search operator.",
                 ),
                 span: total_improvement.end(),
@@ -478,6 +494,116 @@ impl PartialLocalSearchMetrics {
     }
 }
 
+#[derive(Debug, Default)]
+pub struct NodeData {
+    pub name: String,
+    pub node_ids: HashMap<u32, Vec<f32>>,
+    pub column_names: Vec<String>,
+    pub mins: Vec<f32>,
+    pub maxs: Vec<f32>,
+}
+impl NodeData {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    pub fn set_columns(&mut self, column_names: Vec<String>) {
+        self.mins = vec![f32::MAX; column_names.len()];
+        self.maxs = vec![f32::MIN; column_names.len()];
+        self.column_names = column_names;
+    }
+
+    pub fn add_node_data(&mut self, node_id: u32, column_data: Vec<f32>) {
+        for ((v, min), max) in column_data
+            .iter()
+            .zip(self.mins.iter_mut())
+            .zip(self.maxs.iter_mut())
+        {
+            *min = min.min(*v);
+            *max = max.max(*v);
+        }
+        self.node_ids.insert(node_id, column_data);
+    }
+
+    pub fn parse_line(&mut self, line: Loc<&str>) -> Result<bool, BlockError> {
+        let mut tokens = line.tokens();
+        if self.column_names.is_empty() {
+            let node_col = tokens.next();
+            let column_names: Vec<_> = tokens.map(|t| t.to_string()).collect();
+            if node_col.is_none_or(|node| *node != "node") {
+                return Err(BlockError {
+                    kind: BlockErrorKind::NoNodeColumn(
+                        node_col.map(|n| n.to_string()).unwrap_or_default(),
+                    ),
+                    span: node_col.map(|n| n.span()).unwrap_or(line.span()),
+                });
+            }
+            if column_names.is_empty() {
+                return Err(BlockError {
+                    kind: BlockErrorKind::EmptyNodeData,
+                    span: line.span(),
+                });
+            }
+            self.set_columns(column_names);
+            return Ok(false);
+        }
+
+        let Some(first) = tokens.next() else {
+            return Ok(false);
+        };
+
+        if *first == "END-NODE-DATA" {
+            return Ok(true);
+        }
+
+        let node_id: Loc<u32> = first
+            .parse()
+            .map_err(|err: Loc<ParseIntError>| BlockError {
+                span: err.span(),
+                kind: BlockErrorKind::InvalidNodeId(err.take()),
+            })?;
+        let mut column_data = vec![];
+        for t in tokens {
+            let data: Loc<f32> = t.parse().map_err(|err: Loc<ParseFloatError>| BlockError {
+                span: err.span(),
+                kind: BlockErrorKind::InvalidNodeData(err.take()),
+            })?;
+            column_data.push(*data);
+        }
+        if column_data.len() != self.column_names.len() {
+            return Err(BlockError {
+                kind: BlockErrorKind::DifferingColumnCounts(
+                    self.column_names.len(),
+                    column_data.len(),
+                ),
+                span: line.span(),
+            });
+        }
+        self.add_node_data(*node_id, column_data);
+
+        Ok(false)
+    }
+}
+
+#[derive(Debug)]
+enum PartialMetaBlock {
+    LocalSearchMetrics(PartialLocalSearchMetrics),
+    NodeData(NodeData),
+    Statistics,
+}
+impl PartialMetaBlock {
+    pub fn parse_line(&mut self, line: Loc<&str>) -> Result<bool, BlockError> {
+        match self {
+            Self::LocalSearchMetrics(m) => m.parse_line(line),
+            Self::NodeData(n) => n.parse_line(line),
+            Self::Statistics => Ok(line.starts_with("END-")),
+        }
+    }
+}
+
 #[derive(Debug, Resource)]
 pub struct SolutionCollection {
     validation: ValidationMode,
@@ -490,10 +616,11 @@ pub struct SolutionCollection {
     bench_labels: Vec<(Line, Option<Duration>)>,
 
     local_search_metrics: Vec<LocalSearchMetrics>,
-    local_search_errors: Vec<LocalSearchError>,
+    node_data: Vec<NodeData>,
+    block_errors: Vec<BlockError>,
 
     current_solution_start: Option<Line>,
-    current_local_search_metrics: Option<PartialLocalSearchMetrics>,
+    current_block: Option<PartialMetaBlock>,
 }
 impl SolutionCollection {
     pub fn new(validation: ValidationMode, auto_print_diagnostics: bool) -> Self {
@@ -507,8 +634,9 @@ impl SolutionCollection {
             comments: vec![],
             bench_labels: vec![],
             local_search_metrics: vec![],
-            local_search_errors: vec![],
-            current_local_search_metrics: None,
+            node_data: vec![],
+            block_errors: vec![],
+            current_block: None,
 
             source: SourceLayout::default(),
         }
@@ -575,24 +703,32 @@ impl SolutionCollection {
                 .push((self.source.last_line(), received_after));
         }
 
-        let mut finish_metrics = false;
-        if let Some(metrics) = &mut self.current_local_search_metrics {
-            match metrics.parse_line(self.source.last_line_loc()) {
+        let mut finish_block = false;
+        if let Some(block) = &mut self.current_block {
+            match block.parse_line(self.source.last_line_loc()) {
                 Ok(true) => {
-                    finish_metrics = true;
+                    finish_block = true;
                 }
-                Err(err) => self.local_search_errors.push(err),
+                Err(err) => self.block_errors.push(err),
                 _ => {}
             }
         }
-        if finish_metrics {
-            let metrics = self.current_local_search_metrics.take().unwrap().finish();
-            self.local_search_metrics.push(metrics);
+        if finish_block {
+            self.finish_block();
             return;
         }
         if line.starts_with("BEGIN-LOCAL-SEARCH-METRICS") {
             let name = line.trim_start_matches("BEGIN-LOCAL-SEARCH-METRICS").trim();
-            self.current_local_search_metrics = Some(PartialLocalSearchMetrics::new(name));
+            self.current_block = Some(PartialMetaBlock::LocalSearchMetrics(
+                PartialLocalSearchMetrics::new(name),
+            ));
+        }
+        if line.starts_with("BEGIN-NODE-DATA") {
+            let name = line.trim_start_matches("BEGIN-NODE-DATA").trim();
+            self.current_block = Some(PartialMetaBlock::NodeData(NodeData::new(name)));
+        }
+        if line.starts_with("BEGIN-STATISTICS") {
+            self.current_block = Some(PartialMetaBlock::Statistics);
         }
 
         match self.current_solution_start {
@@ -602,7 +738,7 @@ impl SolutionCollection {
                 }
             }
             None => {
-                let mut in_ls_metrics = self.current_local_search_metrics.is_some();
+                let mut in_ls_metrics = self.current_block.is_some();
                 if self.is_solution_line(line, &mut in_ls_metrics) {
                     self.current_solution_start = Some(self.source.last_line());
                 }
@@ -610,12 +746,20 @@ impl SolutionCollection {
         }
     }
 
+    fn finish_block(&mut self) {
+        match self.current_block.take().unwrap() {
+            PartialMetaBlock::LocalSearchMetrics(m) => self.local_search_metrics.push(m.finish()),
+            PartialMetaBlock::NodeData(n) => self.node_data.push(n),
+            PartialMetaBlock::Statistics => (),
+        }
+    }
+
     pub fn finish(&mut self, vrp: &Vrp) {
         if let Some(start) = self.current_solution_start {
             self.parse(start, vrp);
         };
-        if let Some(metrics) = self.current_local_search_metrics.take() {
-            self.local_search_metrics.push(metrics.finish());
+        if self.current_block.is_some() {
+            self.finish_block();
         }
     }
 
@@ -639,7 +783,7 @@ impl SolutionCollection {
     }
 
     pub fn print_local_search_diagnostics(&self) {
-        for e in &self.local_search_errors {
+        for e in &self.block_errors {
             let _ = write_diagnostic_at(
                 std::io::stdout(),
                 &self.source,
@@ -651,7 +795,7 @@ impl SolutionCollection {
     }
 
     pub fn state(&self) -> SolutionState {
-        let mut state = if self.local_search_errors.is_empty() {
+        let mut state = if self.block_errors.is_empty() {
             SolutionState::Valid
         } else {
             SolutionState::Invalid
@@ -676,6 +820,17 @@ impl SolutionCollection {
                 .trim();
             Some((label, dur))
         })
+    }
+
+    pub fn get_node_data(&self, index: usize, column: usize, node: u32) -> Option<f32> {
+        self.node_data
+            .get(index)
+            .and_then(|n| n.node_ids.get(&node))
+            .and_then(|node| node.get(column))
+            .copied()
+    }
+    pub fn iter_node_data(&self) -> &[NodeData] {
+        &self.node_data
     }
 
     pub fn get(&self, i: usize) -> Option<&Solution> {
@@ -717,11 +872,11 @@ impl SolutionCollection {
         move |line, in_ls_metrics| self.is_solution_line(line, in_ls_metrics)
     }
     fn is_solution_line(&self, line: &str, in_ls_metrics: &mut bool) -> bool {
-        if line.starts_with("BEGIN-LOCAL-SEARCH-METRICS") {
+        if line.starts_with("BEGIN-") {
             *in_ls_metrics = true;
         }
         let is_ls_metrics_line = *in_ls_metrics;
-        if line.starts_with("END-LOCAL-SEARCH-METRICS") {
+        if line.starts_with("END-") {
             *in_ls_metrics = false;
         }
 

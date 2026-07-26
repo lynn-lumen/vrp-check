@@ -12,7 +12,11 @@ use egui_plot::{Bar, BarChart, HLine, Plot, PlotPoint};
 
 use crate::{
     SETTINGS,
-    app::{Selection, VisibleSolution, theme::Theme},
+    app::{
+        Selection, VisibleSolution,
+        points::{PointColorSource, PointStateManagement},
+        theme::ThemeColors,
+    },
     check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
     diagnostics::Severity,
@@ -42,7 +46,8 @@ fn draw_egui(
     solutions: Res<SolutionCollection>,
     selection: Option<Res<Selection>>,
     process: NonSend<ChildProcessWatcher>,
-    theme: Res<Theme>,
+    mut theme: ResMut<ThemeColors>,
+    mut point_state: ResMut<PointStateManagement>,
     mut show_source: Local<bool>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
@@ -89,12 +94,31 @@ fn draw_egui(
             ScrollArea::vertical().show(ui, |ui| {
                 show_instance(ui, &vrp);
                 ui.separator();
+                show_node_data(ui, &solutions, point_state.reborrow());
+                ui.separator();
                 show_solutions(ui, &vrp.vrp_name, &solutions, &mut visible_solution, &theme);
                 ui.separator();
                 if let Some(selection) = selection {
                     match &*selection {
                         Selection::Point(id) => {
+                            fn row<T: ToString>(name: &str, value: &T, ui: &mut Ui) {
+                                ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
+                                    ui.label(name);
+                                });
+                                ui.vertical_centered_justified(|ui| {
+                                    ui_number(value, ui);
+                                });
+                                ui.end_row();
+                            }
                             let node = vrp.node_coords.get(id).unwrap();
+                            egui::Grid::new("solution-data")
+                                .num_columns(2)
+                                .show(ui, |ui| {
+                                    row("customer id", &node.kunden_nummer, ui);
+                                    row("demand", &node.demand, ui);
+                                    row("x", &node.x, ui);
+                                    row("y", &node.y, ui);
+                                });
                             // ui_for_value_readonly(node, ui, &type_registry.0.read()); // TODO without bevy-inspector-egui
                         }
                     }
@@ -126,10 +150,98 @@ fn draw_egui(
                     },
                 );
         });
+    egui::Window::new("theme settings")
+        .collapsible(true)
+        .show(ctx, |ui| {
+            theme_settings(theme.reborrow(), point_state.reborrow(), ui)
+        });
+
+    println!(
+        "theme changed: {}, points changed: {}",
+        theme.is_changed(),
+        point_state.changed_by()
+    );
 
     Ok(())
 }
 
+fn show_node_data(
+    ui: &mut Ui,
+    solutions: &SolutionCollection,
+    mut point_state: Mut<PointStateManagement>,
+) {
+    println!("points modified before node: {}", point_state.is_changed());
+
+    let point_state_raw = point_state.bypass_change_detection();
+    let mut point_state_changed = false;
+
+    let selected_index = point_state_raw
+        .color_source
+        .map(|s| s.node_data_index)
+        .unwrap_or(usize::MAX);
+    let selected_column = point_state_raw
+        .color_source
+        .map(|s| s.node_data_column)
+        .unwrap_or(usize::MAX);
+
+    for (i, node_data) in solutions.iter_node_data().iter().enumerate() {
+        let header_collapsing_id = ui.make_persistent_id(format!("{i}-node-data"));
+        let should_toggle = ui
+            .memory_mut(|m| m.data.get_temp(header_collapsing_id))
+            .unwrap_or_default();
+        let mut state =
+            CollapsingState::load_with_default_open(ui.ctx(), header_collapsing_id, false);
+        if should_toggle {
+            state.toggle(ui);
+
+            ui.memory_mut(|m| {
+                let should_toggle = m.data.get_temp_mut_or_default::<bool>(header_collapsing_id);
+                *should_toggle = false;
+            });
+        }
+        state
+            .show_header(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Node data {}", node_data.name)).strong());
+
+                        let mut checked = i == selected_index;
+                        ui.disable();
+                        ui.add_enabled(false, egui::Checkbox::new(&mut checked, ""));
+                    });
+                    ui.separator();
+                });
+            })
+            .body(|ui| {
+                egui::Grid::new("node-data-columns")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        for (col, name) in node_data.column_names.iter().enumerate() {
+                            ui.label(name);
+                            let mut checked = i == selected_index && col == selected_column;
+                            if ui.checkbox(&mut checked, "").clicked() {
+                                if checked {
+                                    point_state_raw.color_source = Some(PointColorSource {
+                                        node_data_column: col,
+                                        node_data_index: i,
+                                        range_min: node_data.mins[col],
+                                        range_max: node_data.maxs[col],
+                                    });
+                                } else {
+                                    point_state_raw.color_source = None;
+                                }
+                                point_state_changed = true;
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+    }
+
+    if point_state_changed {
+        point_state.set_changed();
+    }
+}
 fn show_instance(ui: &mut Ui, vrp: &Vrp) {
     ui.heading(RichText::new(&vrp.meta.name).strong());
     ui.label(&vrp.meta.comment);
@@ -153,7 +265,7 @@ fn show_solutions(
     vrp_name: &str,
     solutions: &SolutionCollection,
     visible: &mut VisibleSolution,
-    theme: &Theme,
+    theme: &ThemeColors,
 ) {
     if solutions.is_empty() {
         ui.label("No solutions yet");
@@ -169,7 +281,7 @@ fn show_solutions_bar_chart(
     ui: &mut Ui,
     vrp_name: &str,
     solutions: &SolutionCollection,
-    theme: &Theme,
+    theme: &ThemeColors,
 ) {
     let mut objectives: Vec<_> = solutions.iter().flat_map(|s| s.objective()).collect();
     objectives.sort();
@@ -227,13 +339,13 @@ fn color_to_egui(color: Color) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
 }
 
-fn show_error_box<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R, theme: &Theme) {
+fn show_error_box<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R, theme: &ThemeColors) {
     let img = Image::new(ERROR_IMG)
         .tint(color_to_egui(theme.state_color(&SolutionState::Invalid)))
         .max_size(egui::Vec2::new(20.0, 20.0));
     show_msg_box(ui, img, content);
 }
-fn show_warning_box<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R, theme: &Theme) {
+fn show_warning_box<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R, theme: &ThemeColors) {
     let img = Image::new(WARNING_IMG)
         .tint(color_to_egui(theme.state_color(&SolutionState::Warned)))
         .max_size(egui::Vec2::new(20.0, 20.0));
@@ -251,7 +363,7 @@ pub fn show_solution(
     solution_number: usize,
     visible: &mut VisibleSolution,
     ui: &mut Ui,
-    theme: &Theme,
+    theme: &ThemeColors,
 ) {
     let header_collapsing_id = ui.make_persistent_id(solution_number);
     let should_toggle = ui
@@ -301,7 +413,7 @@ pub fn show_solution(
         });
 }
 
-fn solution_details(solution: &Solution, ui: &mut Ui, theme: &Theme) {
+fn solution_details(solution: &Solution, ui: &mut Ui, theme: &ThemeColors) {
     match &solution.content {
         SolutionContent::Parsed {
             objective,
@@ -320,7 +432,7 @@ fn parsed_solution(
     routes: &[Loc<Route>],
     diagnostics: &SolutionDiagnostics,
     ui: &mut Ui,
-    theme: &Theme,
+    theme: &ThemeColors,
 ) {
     solution_diagnostics(diagnostics, 20, ui, theme);
     egui::Grid::new("solution-data")
@@ -367,7 +479,7 @@ fn solution_diagnostics(
     diagnostics: &SolutionDiagnostics,
     max_per_kind: usize,
     ui: &mut Ui,
-    theme: &Theme,
+    theme: &ThemeColors,
 ) {
     for e in diagnostics.iter_batched(Some(max_per_kind)) {
         let severity = e.severity();
@@ -383,7 +495,7 @@ fn solution_diagnostics(
         }
     }
 }
-fn solution_parse_errors(errors: &[Loc<ParseSolutionError>], ui: &mut Ui, theme: &Theme) {
+fn solution_parse_errors(errors: &[Loc<ParseSolutionError>], ui: &mut Ui, theme: &ThemeColors) {
     for err in errors {
         show_error_box(ui, |ui| ui.label(err.to_string()), theme);
     }
@@ -396,4 +508,82 @@ fn ui_number<T: ToString>(value: &T, ui: &mut Ui) {
             .right_text("")
             .sense(egui::Sense::hover()),
     );
+}
+fn ui_color(ui: &mut Ui, c: &mut Color) -> bool {
+    let rgba = c.to_linear().to_f32_array();
+    let mut modified = rgba;
+    ui.color_edit_button_rgba_premultiplied(&mut modified);
+    let changed = rgba != modified;
+    if changed {
+        *c = Color::from(LinearRgba::from_f32_array(modified));
+    }
+    changed
+}
+
+fn theme_settings(
+    mut theme: Mut<ThemeColors>,
+    mut point_state: Mut<PointStateManagement>,
+    ui: &mut Ui,
+) {
+    fn color_row(ui: &mut Ui, name: &str, c: &mut Color) -> bool {
+        let mut changed = false;
+        ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
+            ui.label(name);
+        });
+        ui.vertical_centered_justified(|ui| {
+            changed = ui_color(ui, c);
+        });
+        ui.end_row();
+        changed
+    }
+    fn float_row(ui: &mut Ui, name: &str, v: &mut f32) -> bool {
+        let mut changed = false;
+        ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
+            ui.label(name);
+        });
+        ui.vertical_centered_justified(|ui| {
+            changed = ui
+                .add(egui::DragValue::new(v).range(0.0..=1.0).speed(0.001))
+                .changed();
+        });
+        ui.end_row();
+        changed
+    }
+
+    egui::Grid::new(0).num_columns(2).show(ui, |ui| {
+        let mut theme_changed = false;
+        let theme_val = theme.bypass_change_detection();
+        let mut point_changed = false;
+        let point_state_val = point_state.bypass_change_detection();
+        theme_changed |= color_row(ui, "background", &mut theme_val.background);
+
+        theme_changed |= color_row(ui, "depot normal", &mut theme_val.depot.normal);
+        theme_changed |= color_row(ui, "depot hovered", &mut theme_val.depot.hovered);
+        theme_changed |= color_row(ui, "depot selected", &mut theme_val.depot.selected);
+
+        theme_changed |= color_row(ui, "node normal", &mut theme_val.node.normal);
+        theme_changed |= color_row(ui, "node hovered", &mut theme_val.node.hovered);
+        theme_changed |= color_row(ui, "node selected", &mut theme_val.node.selected);
+
+        theme_changed |= color_row(ui, "error", &mut theme_val.error);
+        theme_changed |= color_row(ui, "warning", &mut theme_val.warning);
+        theme_changed |= color_row(ui, "valid", &mut theme_val.valid);
+
+        theme_changed |= float_row(ui, "Solution line alpha", &mut theme_val.line_alpha);
+        theme_changed |= float_row(
+            ui,
+            "Solution depot line alpha",
+            &mut theme_val.depot_line_alpha,
+        );
+
+        point_changed |= float_row(ui, "node scale", &mut point_state_val.node_scale);
+        point_changed |= float_row(ui, "depot scale", &mut point_state_val.depot_scale);
+
+        if theme_changed {
+            theme.set_changed();
+        }
+        if point_changed {
+            point_state.set_changed();
+        }
+    });
 }
