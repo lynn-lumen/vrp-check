@@ -120,10 +120,7 @@ fn verify(
     Ok(())
 }
 
-fn view_instance(
-    instance: PathBuf,
-    solution_source: Option<SolutionSource>,
-) -> std::io::Result<()> {
+fn view_instance(instance: PathBuf, solution_source: SolutionSource) -> std::io::Result<()> {
     let vrp_name = instance
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())

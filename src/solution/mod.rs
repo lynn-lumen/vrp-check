@@ -53,18 +53,24 @@ impl Display for SolutionState {
 }
 
 #[derive(Debug, Clone)]
-pub struct Solution {
-    pub content: SolutionContent,
+#[allow(clippy::large_enum_variant)]
+pub enum Solution {
+    Parsed {
+        objective: Loc<u64>,
+        routes: Vec<Loc<Route>>,
+        diagnostics: SolutionDiagnostics,
+    },
+    Unparsable {
+        errors: Vec<Loc<ParseSolutionError>>,
+    },
 }
 impl Solution {
     #[allow(unused)]
     fn new(objective: Loc<u64>, routes: Vec<Loc<Route>>, vrp: &Vrp) -> Self {
-        Self {
-            content: SolutionContent::Parsed {
-                diagnostics: SolutionDiagnostics::diagnose(&objective, &routes, vrp),
-                objective,
-                routes,
-            },
+        Self::Parsed {
+            diagnostics: SolutionDiagnostics::diagnose(&objective, &routes, vrp),
+            objective,
+            routes,
         }
     }
 
@@ -108,31 +114,29 @@ impl Solution {
             }
         }
 
-        Solution {
-            content: if errors.is_empty() {
-                let objective = objective.unwrap();
-                SolutionContent::Parsed {
-                    diagnostics: SolutionDiagnostics::diagnose(&objective, &routes, vrp),
-                    objective,
-                    routes,
-                }
-            } else {
-                SolutionContent::Unparsable { errors }
-            },
+        if errors.is_empty() {
+            let objective = objective.unwrap();
+            Solution::Parsed {
+                diagnostics: SolutionDiagnostics::diagnose(&objective, &routes, vrp),
+                objective,
+                routes,
+            }
+        } else {
+            Solution::Unparsable { errors }
         }
     }
 
     pub fn objective(&self) -> Option<u64> {
-        match &self.content {
-            SolutionContent::Parsed { objective, .. } => Some(**objective),
+        match &self {
+            Solution::Parsed { objective, .. } => Some(**objective),
             _ => None,
         }
     }
 
     pub fn state(&self) -> SolutionState {
-        match &self.content {
-            SolutionContent::Parsed { diagnostics, .. } => diagnostics.state(),
-            SolutionContent::Unparsable { .. } => SolutionState::Unparsable,
+        match &self {
+            Solution::Parsed { diagnostics, .. } => diagnostics.state(),
+            Solution::Unparsable { .. } => SolutionState::Unparsable,
         }
     }
 
@@ -145,8 +149,8 @@ impl Solution {
     pub fn print_summary(&self, time: Option<Duration>, vrp_name: &str) {
         let mut errs = 0;
         let mut warnings = 0;
-        match &self.content {
-            SolutionContent::Parsed { diagnostics, .. } => {
+        match &self {
+            Solution::Parsed { diagnostics, .. } => {
                 for d in diagnostics.iter_batched(None) {
                     match d.severity() {
                         crate::diagnostics::Severity::Error => errs += d.total,
@@ -154,7 +158,7 @@ impl Solution {
                     }
                 }
             }
-            SolutionContent::Unparsable { errors } => {
+            Solution::Unparsable { errors } => {
                 errs += errors.len();
             }
         }
@@ -165,7 +169,7 @@ impl Solution {
         if warnings > 0 {
             print!(", {warnings} {}", "warnings".yellow());
         }
-        if let SolutionContent::Parsed { objective, .. } = &self.content {
+        if let Solution::Parsed { objective, .. } = &self {
             let objective = **objective;
             if let Some(bks) = SETTINGS.get_bks(vrp_name) {
                 if objective <= bks {
@@ -196,7 +200,7 @@ impl Solution {
     pub fn iter_diagnostics<'a>(&'a self) -> impl Iterator<Item = Diagnostic<'a>> {
         std::iter::empty()
             .chain(
-                if let SolutionContent::Parsed { diagnostics, .. } = &self.content {
+                if let Solution::Parsed { diagnostics, .. } = &self {
                     Some(diagnostics.iter())
                 } else {
                     None
@@ -205,7 +209,7 @@ impl Solution {
                 .flatten(),
             )
             .chain(
-                if let SolutionContent::Unparsable { errors } = &self.content {
+                if let Solution::Unparsable { errors } = &self {
                     Some(errors.iter().map(Diagnostic::from))
                 } else {
                     None
@@ -214,19 +218,6 @@ impl Solution {
                 .flatten(),
             )
     }
-}
-
-#[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant)]
-pub enum SolutionContent {
-    Parsed {
-        objective: Loc<u64>,
-        routes: Vec<Loc<Route>>,
-        diagnostics: SolutionDiagnostics,
-    },
-    Unparsable {
-        errors: Vec<Loc<ParseSolutionError>>,
-    },
 }
 
 #[derive(Debug, Clone)]
@@ -646,24 +637,14 @@ impl SolutionCollection {
         vrp: &Vrp,
         validation: ValidationMode,
         auto_print_diagnostics: bool,
-        solution_source: Option<SolutionSource>,
+        solution_source: SolutionSource,
     ) -> Result<Self, SettingsError> {
-        let source = if let Some(source) = solution_source {
-            match source {
-                SolutionSource::None => return Ok(Self::new(validation, auto_print_diagnostics)),
-                SolutionSource::Last => SETTINGS.last_solution(&vrp.vrp_name)?,
-                SolutionSource::External => SETTINGS.external_solution(&vrp.vrp_name)?,
-                SolutionSource::Best => SETTINGS.best_solution(&vrp.vrp_name)?,
-                SolutionSource::BestComputed => SETTINGS.best_personal_solution(&vrp.vrp_name)?,
-            }
-        } else {
-            let Ok(file) = SETTINGS.last_solution(&vrp.vrp_name) else {
-                return Ok(Self::new(validation, auto_print_diagnostics));
-            };
-            let Ok(source) = std::fs::read_to_string(&file) else {
-                return Ok(Self::new(validation, auto_print_diagnostics));
-            };
-            source
+        let source = match solution_source {
+            SolutionSource::None => return Ok(Self::new(validation, auto_print_diagnostics)),
+            SolutionSource::Last => SETTINGS.last_solution(&vrp.vrp_name)?,
+            SolutionSource::External => SETTINGS.external_solution(&vrp.vrp_name)?,
+            SolutionSource::Best => SETTINGS.best_solution(&vrp.vrp_name)?,
+            SolutionSource::BestComputed => SETTINGS.best_personal_solution(&vrp.vrp_name)?,
         };
 
         Ok(Self::from_completed(

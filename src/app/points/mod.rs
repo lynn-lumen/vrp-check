@@ -1,6 +1,6 @@
 use crate::{
     app::{
-        MainCam, Selection,
+        MainCam,
         points::render::{PointInstance, PointInstances, PointRenderPlugin, PointsUniform},
         theme::{PointColor, ThemeColors},
     },

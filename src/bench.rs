@@ -127,6 +127,14 @@ fn bench_program(
         );
         return Ok(None);
     }
+    if solutions.iter().count() == 0 {
+        println!(
+            "{} solution {}",
+            "no".red().bold(),
+            format!("(generated in {total:?})").dimmed()
+        );
+        return Ok(None);
+    }
     for solution in solutions.iter() {
         if solutions.state().is_ok() {
             SETTINGS.update_bks(&vrp.vrp_name, solution, solutions.source());

@@ -36,9 +36,9 @@ pub enum CommandAction {
     ViewInstance {
         /// The path to the instance.
         instance: PathBuf,
-        /// Select what solution (if any) to show. If left unspecified, will default to [last].
-        #[arg(long, short)]
-        solutions: Option<SolutionSource>,
+        /// Select what solution (if any) to show.
+        #[arg(long, short, default_value = "none")]
+        solutions: SolutionSource,
     },
     /// Clear cached solutions, optionally including the best known solutions/objectives or benchmarks.
     ClearCache {
@@ -49,6 +49,7 @@ pub enum CommandAction {
         #[arg(long, default_value = "false")]
         benchmarks: bool,
     },
+    /// Benchmark a collection of CVRP instances.
     #[command(visible_alias = "b")]
     Bench {
         /// A folder containing the instances you want to solve.
@@ -69,6 +70,7 @@ pub enum CommandAction {
         #[command(flatten)]
         solver: SolverArgs,
     },
+    /// Downsample the given instance, creating variants of the instance with fewer nodes.
     Downsample {
         /// The path to the instance.
         instance: PathBuf,

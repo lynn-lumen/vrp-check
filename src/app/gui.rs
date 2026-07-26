@@ -21,9 +21,7 @@ use crate::{
     child::{ChildProcessStatus, ChildProcessWatcher},
     diagnostics::Severity,
     parsing::{Line, Loc},
-    solution::{
-        ParseSolutionError, Route, Solution, SolutionCollection, SolutionContent, SolutionState,
-    },
+    solution::{ParseSolutionError, Route, Solution, SolutionCollection, SolutionState},
     vrp::Vrp,
 };
 
@@ -414,15 +412,15 @@ pub fn show_solution(
 }
 
 fn solution_details(solution: &Solution, ui: &mut Ui, theme: &ThemeColors) {
-    match &solution.content {
-        SolutionContent::Parsed {
+    match &solution {
+        Solution::Parsed {
             objective,
             routes,
             diagnostics,
         } => {
             parsed_solution(objective, routes, diagnostics, ui, theme);
         }
-        SolutionContent::Unparsable { errors } => {
+        Solution::Unparsable { errors } => {
             solution_parse_errors(errors, ui, theme);
         }
     }

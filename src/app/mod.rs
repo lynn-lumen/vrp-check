@@ -7,7 +7,7 @@ use crate::{
         theme::{ThemeColors, ThemePlugin},
     },
     child::ChildProcessWatcher,
-    solution::{SolutionCollection, SolutionContent, SolutionState},
+    solution::{Solution, SolutionCollection, SolutionState},
     vrp::Vrp,
 };
 use bevy::{camera::visibility::RenderLayers, prelude::*};
@@ -146,7 +146,7 @@ fn draw_gizmos(
                 .get(i)
                 .filter(|s| s.state() != SolutionState::Unparsable),
         };
-        if let Some(SolutionContent::Parsed { routes, .. }) = solution.map(|s| &s.content) {
+        if let Some(Solution::Parsed { routes, .. }) = solution {
             Some(routes)
         } else {
             None
