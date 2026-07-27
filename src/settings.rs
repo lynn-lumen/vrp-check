@@ -13,6 +13,7 @@ use crate::{
     diagnostics::{Severity, write_diagnostic_detatched},
     parsing::SourceLayout,
     solution::{Solution, SolutionState},
+    theme::Theme,
 };
 const VRP_CHECK_SETTINGS_PATH: &str = "vrp-check.toml";
 
@@ -53,6 +54,7 @@ pub fn load_vrp_settings() -> Settings {
         solver: settings.solver,
         plotter: settings.plotter,
         store_dir: settings.store_dir,
+        theme: settings.theme,
     }
 }
 
@@ -66,8 +68,14 @@ pub struct Settings {
 
     solver: Option<CommandRepr>,
     plotter: Option<CommandRepr>,
+
+    theme: Theme,
 }
 impl Settings {
+    pub fn theme(&self) -> Theme {
+        self.theme.realized()
+    }
+
     pub fn benchmark_dir(&self) -> Result<PathBuf, SettingsError> {
         self.store_dir
             .as_ref()
@@ -318,6 +326,9 @@ struct SettingsRepr {
     store_dir: Option<PathBuf>,
     external_bks_objectives: Option<PathBuf>,
     external_bks: Option<PathBuf>,
+
+    #[serde(default)]
+    theme: Theme,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

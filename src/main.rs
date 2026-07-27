@@ -27,6 +27,7 @@ mod diagnostics;
 mod parsing;
 mod settings;
 mod solution;
+mod theme;
 mod utility;
 mod vrp;
 

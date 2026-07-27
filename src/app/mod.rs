@@ -1,13 +1,10 @@
 use std::ops::Deref;
 
 use crate::{
-    app::{
-        gui::GuiPlugin,
-        points::PointsPlugin,
-        theme::{ThemeColors, ThemePlugin},
-    },
+    app::{gui::GuiPlugin, points::PointsPlugin, theme::ThemePlugin},
     child::ChildProcessWatcher,
     solution::{Solution, SolutionCollection, SolutionState},
+    theme::Theme,
     vrp::Vrp,
 };
 use bevy::{camera::visibility::RenderLayers, prelude::*};
@@ -35,7 +32,7 @@ pub fn run_app(vrp: Vrp, solutions: SolutionCollection, process: ChildProcessWat
         .add_systems(PreUpdate, update_child_process)
         .add_systems(
             Update,
-            draw_gizmos.run_if(selected_solution_changed.or(resource_changed::<ThemeColors>)),
+            draw_gizmos.run_if(selected_solution_changed.or(resource_changed::<Theme>)),
         )
         .add_systems(PostUpdate, copy_cam)
         .run();
@@ -128,7 +125,7 @@ fn draw_gizmos(
     vrp: Res<Vrp>,
     visible: Res<VisibleSolution>,
     solutions: Res<SolutionCollection>,
-    theme: Res<ThemeColors>,
+    theme: Res<Theme>,
     mut depot_handle: Local<Option<Handle<GizmoAsset>>>,
     mut line_handle: Local<Option<Handle<GizmoAsset>>>,
 ) {
@@ -160,13 +157,13 @@ fn draw_gizmos(
             let (gizmo, color, z) = if **a == vrp.depot || **b == vrp.depot {
                 (
                     &mut depot_gizmo,
-                    base_color.with_alpha(theme.depot_line_alpha),
+                    base_color.with_alpha(theme.colors().depot_line_alpha),
                     DEPOT_Z,
                 )
             } else {
                 (
                     &mut line_gizmo,
-                    base_color.with_alpha(theme.line_alpha),
+                    base_color.with_alpha(theme.colors().line_alpha),
                     LINE_Z,
                 )
             };

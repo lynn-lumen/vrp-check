@@ -15,13 +15,13 @@ use crate::{
     app::{
         Selection, VisibleSolution,
         points::{PointColorSource, PointStateManagement},
-        theme::ThemeColors,
     },
     check::SolutionDiagnostics,
     child::{ChildProcessStatus, ChildProcessWatcher},
     diagnostics::Severity,
     parsing::{Line, Loc},
     solution::{ParseSolutionError, Route, Solution, SolutionCollection, SolutionState},
+    theme::{Theme, ThemeColors},
     vrp::Vrp,
 };
 
@@ -44,7 +44,7 @@ fn draw_egui(
     solutions: Res<SolutionCollection>,
     selection: Option<Res<Selection>>,
     process: NonSend<ChildProcessWatcher>,
-    mut theme: ResMut<ThemeColors>,
+    theme: Res<Theme>,
     mut point_state: ResMut<PointStateManagement>,
     mut show_source: Local<bool>,
 ) -> Result {
@@ -62,14 +62,18 @@ fn draw_egui(
                     ChildProcessStatus::Completed(s) if s.success() => {
                         ui.add(
                             Image::new(OK_IMG)
-                                .tint(color_to_egui(theme.state_color(&SolutionState::Valid)))
+                                .tint(color_to_egui(
+                                    theme.colors().state_color(&SolutionState::Valid),
+                                ))
                                 .max_size(egui::Vec2::new(20.0, 20.0)),
                         );
                     }
                     ChildProcessStatus::Completed(s) if !s.success() => {
                         ui.add(
                             Image::new(ERROR_IMG)
-                                .tint(color_to_egui(theme.state_color(&SolutionState::Invalid)))
+                                .tint(color_to_egui(
+                                    theme.colors().state_color(&SolutionState::Invalid),
+                                ))
                                 .max_size(egui::Vec2::new(20.0, 20.0)),
                         );
                     }
@@ -94,7 +98,13 @@ fn draw_egui(
                 ui.separator();
                 show_node_data(ui, &solutions, point_state.reborrow());
                 ui.separator();
-                show_solutions(ui, &vrp.vrp_name, &solutions, &mut visible_solution, &theme);
+                show_solutions(
+                    ui,
+                    &vrp.vrp_name,
+                    &solutions,
+                    &mut visible_solution,
+                    theme.colors(),
+                );
                 ui.separator();
                 if let Some(selection) = selection {
                     match &*selection {
@@ -148,17 +158,11 @@ fn draw_egui(
                     },
                 );
         });
-    egui::Window::new("theme settings")
-        .collapsible(true)
-        .show(ctx, |ui| {
-            theme_settings(theme.reborrow(), point_state.reborrow(), ui)
-        });
-
-    println!(
-        "theme changed: {}, points changed: {}",
-        theme.is_changed(),
-        point_state.changed_by()
-    );
+    // egui::Window::new("theme settings")
+    //     .collapsible(true)
+    //     .show(ctx, |ui| {
+    //         theme_settings(theme.reborrow(), ui)
+    //     });
 
     Ok(())
 }
@@ -168,8 +172,6 @@ fn show_node_data(
     solutions: &SolutionCollection,
     mut point_state: Mut<PointStateManagement>,
 ) {
-    println!("points modified before node: {}", point_state.is_changed());
-
     let point_state_raw = point_state.bypass_change_detection();
     let mut point_state_changed = false;
 
@@ -507,6 +509,7 @@ fn ui_number<T: ToString>(value: &T, ui: &mut Ui) {
             .sense(egui::Sense::hover()),
     );
 }
+#[allow(unused)]
 fn ui_color(ui: &mut Ui, c: &mut Color) -> bool {
     let rgba = c.to_linear().to_f32_array();
     let mut modified = rgba;
@@ -518,11 +521,8 @@ fn ui_color(ui: &mut Ui, c: &mut Color) -> bool {
     changed
 }
 
-fn theme_settings(
-    mut theme: Mut<ThemeColors>,
-    mut point_state: Mut<PointStateManagement>,
-    ui: &mut Ui,
-) {
+#[allow(unused)]
+fn theme_settings(mut theme: Mut<Theme>, ui: &mut Ui) {
     fn color_row(ui: &mut Ui, name: &str, c: &mut Color) -> bool {
         let mut changed = false;
         ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
@@ -551,37 +551,33 @@ fn theme_settings(
     egui::Grid::new(0).num_columns(2).show(ui, |ui| {
         let mut theme_changed = false;
         let theme_val = theme.bypass_change_detection();
-        let mut point_changed = false;
-        let point_state_val = point_state.bypass_change_detection();
-        theme_changed |= color_row(ui, "background", &mut theme_val.background);
+        let colors_val = theme_val.colors_mut();
+        theme_changed |= color_row(ui, "background", &mut colors_val.background);
 
-        theme_changed |= color_row(ui, "depot normal", &mut theme_val.depot.normal);
-        theme_changed |= color_row(ui, "depot hovered", &mut theme_val.depot.hovered);
-        theme_changed |= color_row(ui, "depot selected", &mut theme_val.depot.selected);
+        theme_changed |= color_row(ui, "depot normal", &mut colors_val.depot.normal);
+        theme_changed |= color_row(ui, "depot hovered", &mut colors_val.depot.hovered);
+        theme_changed |= color_row(ui, "depot selected", &mut colors_val.depot.selected);
 
-        theme_changed |= color_row(ui, "node normal", &mut theme_val.node.normal);
-        theme_changed |= color_row(ui, "node hovered", &mut theme_val.node.hovered);
-        theme_changed |= color_row(ui, "node selected", &mut theme_val.node.selected);
+        theme_changed |= color_row(ui, "node normal", &mut colors_val.node.normal);
+        theme_changed |= color_row(ui, "node hovered", &mut colors_val.node.hovered);
+        theme_changed |= color_row(ui, "node selected", &mut colors_val.node.selected);
 
-        theme_changed |= color_row(ui, "error", &mut theme_val.error);
-        theme_changed |= color_row(ui, "warning", &mut theme_val.warning);
-        theme_changed |= color_row(ui, "valid", &mut theme_val.valid);
+        theme_changed |= color_row(ui, "error", &mut colors_val.error);
+        theme_changed |= color_row(ui, "warning", &mut colors_val.warning);
+        theme_changed |= color_row(ui, "valid", &mut colors_val.valid);
 
-        theme_changed |= float_row(ui, "Solution line alpha", &mut theme_val.line_alpha);
+        theme_changed |= float_row(ui, "Solution line alpha", &mut colors_val.line_alpha);
         theme_changed |= float_row(
             ui,
             "Solution depot line alpha",
-            &mut theme_val.depot_line_alpha,
+            &mut colors_val.depot_line_alpha,
         );
 
-        point_changed |= float_row(ui, "node scale", &mut point_state_val.node_scale);
-        point_changed |= float_row(ui, "depot scale", &mut point_state_val.depot_scale);
+        theme_changed |= float_row(ui, "node scale", &mut theme_val.node_scale);
+        theme_changed |= float_row(ui, "depot scale", &mut theme_val.depot_scale);
 
         if theme_changed {
             theme.set_changed();
-        }
-        if point_changed {
-            point_state.set_changed();
         }
     });
 }

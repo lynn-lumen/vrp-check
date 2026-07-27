@@ -1,10 +1,10 @@
 use crate::{
     app::{
-        MainCam,
+        MainCam, Selection,
         points::render::{PointInstance, PointInstances, PointRenderPlugin, PointsUniform},
-        theme::{PointColor, ThemeColors},
     },
     solution::SolutionCollection,
+    theme::{PointColor, Theme},
     vrp::Vrp,
 };
 use bevy::{prelude::*, window::PrimaryWindow};
@@ -25,8 +25,7 @@ impl Plugin for PointsPlugin {
                 (
                     update_hovered.run_if(resource_exists::<PointIndex>),
                     update_point_colors.run_if(
-                        resource_changed::<ThemeColors>
-                            .or(resource_changed::<PointStateManagement>),
+                        resource_changed::<Theme>.or(resource_changed::<PointStateManagement>),
                     ),
                 ),
             )
@@ -49,24 +48,11 @@ pub struct PointColorSource {
     pub range_max: f32,
 }
 
-#[derive(Debug, Clone, Copy, Resource, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, Resource, PartialEq)]
 pub struct PointStateManagement {
     pub hovered: Option<u32>,
     pub selected: Option<u32>,
     pub color_source: Option<PointColorSource>,
-    pub depot_scale: f32,
-    pub node_scale: f32,
-}
-impl Default for PointStateManagement {
-    fn default() -> Self {
-        Self {
-            hovered: None,
-            selected: None,
-            color_source: None,
-            depot_scale: 5.0,
-            node_scale: 5.0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, Resource)]
@@ -97,16 +83,16 @@ struct PointIndex(RTree<GeomWithData<[f32; 2], u32>>);
 fn spawn_points(
     mut commands: Commands,
     mut points: ResMut<PointInstances>,
-    point_state: Res<PointStateManagement>,
     vrp: Res<Vrp>,
-    theme: Res<ThemeColors>,
+    theme: Res<Theme>,
 ) {
+    let colors = theme.colors();
     *points = PointInstances::new(vrp.node_coords.values().map(|n| {
-        let mut point = PointInstance::new(vrp.display_coord(n.kunden_nummer), theme.node.normal);
-        point.scale = point_state.node_scale;
+        let mut point = PointInstance::new(vrp.display_coord(n.kunden_nummer), colors.node.normal);
+        point.scale = theme.node_scale;
         if n.kunden_nummer == vrp.depot {
-            point.color = theme.depot.normal.into();
-            point.scale = point_state.depot_scale;
+            point.color = colors.depot.normal.into();
+            point.scale = theme.depot_scale;
         }
         point
     }));
@@ -125,9 +111,9 @@ fn update_point_colors(
     vrp: Res<Vrp>,
     solution: Res<SolutionCollection>,
     point_state: Res<PointStateManagement>,
-    theme: Res<ThemeColors>,
+    theme: Res<Theme>,
 ) {
-    println!("Updating point colors");
+    let colors = theme.colors();
     fn lerp_hsv(from: Color, to: Color, v: f32, min: f32, max: f32) -> Color {
         if min == max {
             from
@@ -161,13 +147,17 @@ fn update_point_colors(
     }
     let choose_color =
         |palette: &PointColor, id: u32, selected: Option<u32>, hovered: Option<u32>| -> Color {
-            const LOWER: Color = Color::Hsva(Hsva::hsv(240.0, 0.8, 0.8));
-            const UPPER: Color = Color::Hsva(Hsva::hsv(0.0, 0.8, 0.8));
             if let Some(source) = &point_state.color_source {
                 if let Some(value) =
                     solution.get_node_data(source.node_data_index, source.node_data_column, id)
                 {
-                    lerp_hsv(LOWER, UPPER, value, source.range_min, source.range_max)
+                    lerp_hsv(
+                        colors.node_data_low,
+                        colors.node_data_high,
+                        value,
+                        source.range_min,
+                        source.range_max,
+                    )
                 } else {
                     Color::Srgba(Srgba::new(1.0, 0.0, 1.0, 1.0))
                 }
@@ -180,22 +170,22 @@ fn update_point_colors(
         let mut point = PointInstance::new(
             vrp.display_coord(n.kunden_nummer),
             choose_color(
-                &theme.node,
+                &colors.node,
                 n.kunden_nummer,
                 point_state.selected,
                 point_state.hovered,
             ),
         );
-        point.scale = point_state.node_scale;
+        point.scale = theme.node_scale;
         if n.kunden_nummer == vrp.depot {
             point.color = choose_color(
-                &theme.depot,
+                &colors.depot,
                 n.kunden_nummer,
                 point_state.selected,
                 point_state.hovered,
             )
             .into();
-            point.scale = point_state.depot_scale;
+            point.scale = theme.depot_scale;
         }
         point
     }));
@@ -239,9 +229,9 @@ fn update_hovered(
         && pointer.cam_zoom < 10.0
         && Vec2::from_array(*p.geom()).distance(pointer.world_pos) <= pointer.node_size()
     {
-        // point_states.hovered = Some(p.data);
+        point_states.hovered = Some(p.data);
     } else {
-        // point_states.hovered = None;
+        point_states.hovered = None;
     }
 }
 
@@ -255,11 +245,11 @@ fn observe_click(
         return;
     }
 
-    // point_states.selected = point_states.hovered;
+    point_states.selected = point_states.hovered;
     if let Some(id) = point_states.selected {
-        // commands.insert_resource(Selection::Point(id));
+        commands.insert_resource(Selection::Point(id));
     } else {
-        // commands.remove_resource::<Selection>();
+        commands.remove_resource::<Selection>();
     }
 }
 
@@ -267,19 +257,19 @@ fn highlight_selection(
     mut gizmos: Gizmos,
     selection: Res<PointStateManagement>,
     pointer: Res<PointerData>,
-    theme: Res<ThemeColors>,
+    theme: Res<Theme>,
     vrp: Res<Vrp>,
 ) {
     let r = pointer.highlight_size();
 
     if let Some(hovered) = selection.hovered {
-        let color = theme.node.selected;
+        let color = theme.colors().node.selected;
         let p = vrp.display_coord(hovered);
         gizmos.circle_2d(p, r, color);
         gizmos.cross_2d(Isometry2d::new(p, Rot2::FRAC_PI_4), r * 1.5, color);
     }
     if let Some(selected) = selection.selected {
-        let color = theme.depot.selected;
+        let color = theme.colors().depot.selected;
         let p = vrp.display_coord(selected);
         gizmos.circle_2d(p, r, color);
         gizmos.cross_2d(Isometry2d::new(p, Rot2::FRAC_PI_4), r * 1.5, color);
