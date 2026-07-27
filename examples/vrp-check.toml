@@ -1,0 +1,38 @@
+# A directory to store metadata and results in. 
+store_dir = ".vrp-check-cache"
+# A file containing the objectives of the best known solutions calculated by other solvers. 
+external_bks_objectives = "external-bks.toml"
+# A directory containing the best known solutions calculated by other solvers.
+external_bks = "external-bks"
+
+# The program responsible for solving instances. This can be overridden in the CLI.
+[solver]
+command = "/path/to/your/CVRP/solver"
+# You can specify additional arguments to forward to the solver as an array of strings
+# args = ["--iterations=10000"]
+
+# The program responsible for creating plots. This program is used for benchmarks only and will be invoked as 
+# `<command> <args> <benchmark-summary.csv>`.
+[plotter]
+command = "python3"
+args = ["plotter.py"]
+
+# You can modify the visuals of the GUI by applying different themes.
+[theme]
+# Control the scale of the depot node.
+depot_scale = 5.0
+# Control the scale of all other nodes.
+node_scale = 1.0
+# Set the general color theme to follow. This can either be "system", "light" or "dark"
+active_theme = "system"
+
+# The light and dark color schemes can each be modified again
+[theme.light]
+# You can e.g. set the background color of the window.
+background = "#fff"
+# Set the opacity of edges connecting to the depot. You can do similarly with `line_alpha` for the remaining lines.
+depot_line_alpha = 0.1
+
+# You can set the colors assigned to the depot, including setting additional colors when the node is `hovered` or `selected`.
+[theme.light.depot]
+normal = "#4158d8"
